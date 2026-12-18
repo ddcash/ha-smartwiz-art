@@ -16,19 +16,25 @@ Built on the vendor's local HTTP API – no cloud, no phone app.
 | **Preview** | `image.<frame>_preview` shows the dithered result with the panel's real ink colours. |
 | **Status** | Battery %, voltage, charging, Wi-Fi, firmware, last caption/uploader/time, plus *Now showing*, *Album photos* and *Next photo change* sensors. |
 | **Settings** | `set_device_config` (device name, UTC offset). |
-| **Discovery** | DHCP / mDNS matchers for `smartwiz-art-*` (best effort – manual entry always works). |
+| **Bluetooth setup** | Frames in pairing mode are **discovered by Home Assistant's Bluetooth integration** (local adapter or ESPHome Bluetooth proxy). Pick the Wi-Fi network from the frame's own scan, enter the password, and HA provisions it over BLUFI, reads back its IP, registers it and finishes setup. |
+| **Bluetooth services** | `ble_get_info`, `ble_scan_wifi` (return data), `ble_set_wifi`, `ble_disconnect_wifi` – manage Wi-Fi any time the frame is in BLE range. |
+| **Bluetooth entities** | *Bluetooth in range* (RSSI + which adapter/proxy sees it) and a *Bluetooth link* diagnostic. |
+| **Discovery** | Bluetooth (`SMARTWiz*`), plus DHCP / mDNS matchers for `smartwiz-art-*` (best effort – manual entry always works). |
 
 ## Install
 
 1. Copy `custom_components/smartwiz_art` into your HA `config/custom_components/` (or add this repo to HACS as a custom repository).
 2. Restart Home Assistant.
 3. **Prepare the frame** (needs USB power – on battery it sleeps for an hour at a time):
-   delete it from the SMARTWIZ+ phone app, then hold the button > 10 s until the LED blinks fast.
-   Registering with HA signs it out of the phone app permanently (until you `device_unregister`).
-   Join it to your 2.4 GHz Wi-Fi first with the vendor's BLE scripts (`connect_wifi.py`) – the integration
-   does not do Bluetooth provisioning.
-4. *Settings → Devices & services → Add integration → SMARTWIZ+ art*. Enter the frame's IP
-   (give it a DHCP reservation) and panel size, choose **Register this frame**. HA generates an RSA-2048 key
+   delete it from the SMARTWIZ+ phone app, then hold the button > 10 s until the LED blinks fast
+   (pairing mode). Registering with HA signs it out of the phone app (until you `device_unregister`).
+4. **Bluetooth route (recommended):** HA shows a *Discovered* card for the frame. Click *Configure*, choose your
+   2.4 GHz network and enter the password. You need a Bluetooth adapter on the HA host **or an ESPHome
+   Bluetooth proxy with `bluetooth_proxy: active: true`** in range (BLUFI needs a GATT connection;
+   passive proxies can see the frame but not connect to it).
+   **Network route:** *Add integration → SMARTWIZ+ art → The frame is already on my network*, enter the IP
+   (give it a DHCP reservation) and panel size.
+   Either way you finish with **Register this frame**: HA generates an RSA-2048 key
    pair, exchanges keys with the frame and reads its device ID.
    Already registered with the vendor scripts? Choose **I already have keys** and point at
    `app_private.der` + `epd_public_key.der` (must be inside an allowed directory such as `/config`).
@@ -36,6 +42,21 @@ Built on the vendor's local HTTP API – no cloud, no phone app.
    add `asset.upload` + `albumAsset.create` for uploads – or use an all-access key).
 
 Keys are stored in the config entry (`.storage`); protect your HA backups accordingly.
+
+## Bluetooth notes
+
+* **What works over BLE:** device info, Wi-Fi scan, join/forget Wi-Fi (everything the vendor's `get_status.py`,
+  `get_ssid_list.py`, `connect_wifi.py`, `disconnect_wifi.py` do) plus the standard BLUFI version / Wi-Fi status
+  queries. **Image upload and display are HTTP-only** – the vendor API has no BLE command for them, so the
+  frame must be on Wi-Fi to show pictures. I did not guess at undocumented BLE commands.
+* **Two BLUFI crypto flavours** exist in ESP-IDF (older: 1024-bit DH + MD5 + AES-CFB; newer: ffdhe3072 + SHA-256 +
+  AES-CTR). The frame's firmware isn't documented, so both are implemented; `security: auto` tries each and
+  remembers the one that worked. Force one with the `security` field if you know.
+* The BLE framing/crypto is written from the ESP-IDF BluFi docs and example source and tested against a simulated
+  peripheral, **not a real frame**. If provisioning fails on hardware, enable debug logging for
+  `custom_components.smartwiz_art.blufi` and share the log.
+* After `ble_disconnect_wifi` the frame is off the network: only Bluetooth (or a factory reset) brings it back.
+* To use the Bluetooth services on an existing frame, add its address in *Configure* (or pass `address:` per call).
 
 ## Entities (per frame)
 
@@ -80,7 +101,7 @@ automation:
 ## Development
 
 ```
-python -m pytest tests/test_protocol.py            # protocol round-trip + conversion, no HA needed
+python -m pytest tests/test_protocol.py tests/test_blufi.py   # HTTP + BLUFI loop-back, no HA needed
 # tests/test_integration.py runs inside a real HA core:
 pip install pytest-homeassistant-custom-component   # use a Linux/WSL venv
 python -m pytest tests/test_integration.py
