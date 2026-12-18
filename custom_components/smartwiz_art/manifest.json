@@ -1,16 +1,38 @@
 {
-  "domain": "smartwiz_art",
-  "name": "SMARTWIZ+ art (Immich)",
+  "after_dependencies": [
+    "camera",
+    "media_source",
+    "http",
+    "bluetooth"
+  ],
+  "bluetooth": [
+    {
+      "local_name": "SMARTWiz*",
+      "connectable": true
+    }
+  ],
   "codeowners": [],
   "config_flow": true,
-  "dependencies": [],
-  "after_dependencies": ["camera", "media_source", "http"],
-  "dhcp": [{ "hostname": "smartwiz-art-*" }],
-  "zeroconf": [{ "type": "_http._tcp.local.", "name": "smartwiz-art-*" }],
+  "dependencies": [
+    "bluetooth_adapters"
+  ],
+  "dhcp": [
+    {
+      "hostname": "smartwiz-art-*"
+    }
+  ],
   "documentation": "https://github.com/smartwiz-plus/art",
+  "domain": "smartwiz_art",
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/smartwiz-plus/art/issues",
+  "name": "SMARTWIZ+ art (Immich)",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0",
+  "zeroconf": [
+    {
+      "type": "_http._tcp.local.",
+      "name": "smartwiz-art-*"
+    }
+  ]
 }

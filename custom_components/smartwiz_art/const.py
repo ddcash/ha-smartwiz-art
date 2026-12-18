@@ -21,6 +21,7 @@ CONF_IMMICH_API_KEY = "immich_api_key"
 CONF_IMMICH_VERIFY_SSL = "immich_verify_ssl"
 
 # Options
+CONF_BLE_ADDRESS = "ble_address"
 CONF_POLL_INTERVAL = "poll_interval"
 CONF_ROTATE = "rotate"
 CONF_USER_NAME = "user_name"
@@ -55,6 +56,10 @@ SERVICE_NEXT_PHOTO = "next_photo"
 SERVICE_REFRESH_ALBUM = "refresh_album"
 SERVICE_IMMICH_UPLOAD = "immich_upload"
 SERVICE_SET_DEVICE_CONFIG = "set_device_config"
+SERVICE_BLE_GET_INFO = "ble_get_info"
+SERVICE_BLE_SCAN_WIFI = "ble_scan_wifi"
+SERVICE_BLE_SET_WIFI = "ble_set_wifi"
+SERVICE_BLE_DISCONNECT_WIFI = "ble_disconnect_wifi"
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,10 @@ Run with a venv that has that package:  python -m pytest tests/test_integration.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
+from fake_blufi import FakeBlufiDevice
 from fakes import DEVICE_ID, FakeFrame, FakeImmich, serve
 from aiohttp import web
 from homeassistant.config_entries import ConfigEntryState
@@ -18,7 +21,7 @@ pytest_plugins = "pytest_homeassistant_custom_component"
 
 
 @pytest.fixture(autouse=True)
-def _enable(enable_custom_integrations, socket_enabled):
+def _enable(enable_custom_integrations, socket_enabled, mock_bluetooth):
     yield
 
 
@@ -37,7 +40,9 @@ async def servers():
 
 async def _setup(hass, frame, immich):
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
-    assert r["type"] is FlowResultType.FORM and r["step_id"] == "user"
+    assert r["type"] is FlowResultType.MENU and r["step_id"] == "user"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "manual"})
+    assert r["type"] is FlowResultType.FORM and r["step_id"] == "manual"
     r = await hass.config_entries.flow.async_configure(
         r["flow_id"], {"host": frame.host, "panel": "7.3"}
     )
@@ -141,6 +146,7 @@ async def test_import_keys_flow_and_unreachable(hass, servers, tmp_path):
     (tmp_path / "e.der").write_bytes(epd_pub)
 
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "manual"})
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"host": frame.host, "panel": "10"})
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "import_keys"})
     r = await hass.config_entries.flow.async_configure(
@@ -168,7 +174,121 @@ async def test_import_keys_flow_and_unreachable(hass, servers, tmp_path):
 
 async def test_cannot_connect(hass):
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "manual"})
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"host": "127.0.0.1:9", "panel": "7.3"})
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "register"})
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
     assert r["errors"] == {"base": "cannot_connect"}
+
+
+ADDR = "AA:BB:CC:DD:EE:FF"
+NAME = "SMARTWizArt-1234567001"
+
+
+@pytest.fixture
+def ble_dev(servers):
+    """Fake BLUFI peripheral reachable through patched HA Bluetooth."""
+    frame, _immich = servers
+    from bleak.backends.device import BLEDevice
+
+    dev = FakeBlufiDevice("modern")  # forces the auto classic -> modern fallback
+    dev.connect_ip = frame.host  # where the fake HTTP frame really lives
+
+    class Client:
+        mtu_size = 185
+
+        async def start_notify(self, uuid, cb):
+            dev.notify = lambda data: cb(None, bytearray(data))
+
+        async def write_gatt_char(self, uuid, data, response=True):
+            dev.write(bytes(data))
+
+        async def disconnect(self):
+            pass
+
+    async def establish(*args, **kwargs):
+        dev.reset()
+        return Client()
+
+    ble_device = BLEDevice(ADDR, NAME, {})
+    with patch("custom_components.smartwiz_art.ble.establish_connection", establish), patch(
+        "homeassistant.components.bluetooth.async_ble_device_from_address",
+        return_value=ble_device,
+    ), patch(
+        "homeassistant.components.bluetooth.async_discovered_service_info",
+        return_value=[MagicMock(address=ADDR, name=NAME)],
+    ):
+        # MagicMock(name=...) sets the mock's repr name, not .name
+        yield dev
+
+
+def _discovery():
+    from bleak.backends.device import BLEDevice
+    from bleak.backends.scanner import AdvertisementData
+    from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+
+    dev = BLEDevice(ADDR, NAME, {})
+    adv = AdvertisementData(NAME, {}, {}, [], -50, -127, ())
+    return BluetoothServiceInfoBleak(
+        name=NAME, address=ADDR, rssi=-50, manufacturer_data={}, service_data={},
+        service_uuids=[], source="local", device=dev, advertisement=adv,
+        connectable=True, time=0, tx_power=-127,
+    )
+
+
+async def test_bluetooth_discovery_provisions_wifi_then_registers(hass, servers, ble_dev):
+    frame, immich = servers
+    r = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "bluetooth"}, data=_discovery()
+    )
+    assert r["type"] is FlowResultType.FORM and r["step_id"] == "bluetooth_confirm"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    # scanned over BLE (modern fallback worked) and now asks for network + password
+    assert r["step_id"] == "ble_wifi", r
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"ssid": "Home", "password": "wrong"}
+    )
+    assert r["errors"] == {"base": "no_ip"} or r["errors"] == {"base": "ble_failed"}
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"ssid": "Home", "password": "hunter2"}
+    )
+    assert r["step_id"] == "register", r
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    assert r["step_id"] == "immich"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    entry = r["result"]
+    assert entry.options["ble_address"] == ADDR
+    assert entry.data["host"] == frame.host
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.art_frame_bluetooth_in_range") is not None
+
+    # services over Bluetooth
+    info = await hass.services.async_call(
+        DOMAIN, "ble_get_info", {}, blocking=True, return_response=True
+    )
+    assert info["device_id"] == DEVICE_ID
+    scan = await hass.services.async_call(
+        DOMAIN, "ble_scan_wifi", {"address": ADDR}, blocking=True, return_response=True
+    )
+    assert len(scan["ssids"]) == 30
+    res = await hass.services.async_call(
+        DOMAIN, "ble_set_wifi", {"ssid": "Home", "password": "hunter2"},
+        blocking=True, return_response=True,
+    )
+    assert res["wifi_connected"] is True
+    await hass.services.async_call(DOMAIN, "ble_disconnect_wifi", {}, blocking=True)
+    assert ble_dev.ssid == b""
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_bluetooth_pick_without_devices_aborts(hass):
+    with patch(
+        "homeassistant.components.bluetooth.async_discovered_service_info", return_value=[]
+    ):
+        r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+        r = await hass.config_entries.flow.async_configure(
+            r["flow_id"], {"next_step_id": "bluetooth_pick"}
+        )
+    assert r["type"] is FlowResultType.ABORT and r["reason"] == "no_ble_devices"

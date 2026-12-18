@@ -145,3 +145,93 @@ set_device_config:
           min: -720
           max: 840
           mode: box
+
+ble_get_info:
+  name: Bluetooth - get frame info
+  description: Read device ID, model, firmware, Wi-Fi state and IP address over Bluetooth (frame must be in range of an adapter or an active Bluetooth proxy).
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    address:
+      name: Bluetooth address
+      description: Optional. Defaults to the address saved for the targeted frame (integration options).
+      selector:
+        text:
+    security:
+      name: BLUFI security
+      description: auto tries both firmware flavours and remembers the one that works.
+      default: auto
+      selector:
+        select:
+          options: [auto, classic, modern]
+
+ble_scan_wifi:
+  name: Bluetooth - scan Wi-Fi
+  description: List the 2.4 GHz networks the frame can see.
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    address:
+      name: Bluetooth address
+      description: Optional. Defaults to the address saved for the targeted frame (integration options).
+      selector:
+        text:
+    security:
+      name: BLUFI security
+      description: auto tries both firmware flavours and remembers the one that works.
+      default: auto
+      selector:
+        select:
+          options: [auto, classic, modern]
+
+ble_set_wifi:
+  name: Bluetooth - set Wi-Fi
+  description: Send Wi-Fi credentials to the frame over Bluetooth.
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    address:
+      name: Bluetooth address
+      description: Optional. Defaults to the address saved for the targeted frame (integration options).
+      selector:
+        text:
+    security:
+      name: BLUFI security
+      description: auto tries both firmware flavours and remembers the one that works.
+      default: auto
+      selector:
+        select:
+          options: [auto, classic, modern]
+    ssid:
+      name: Network name
+      required: true
+      selector:
+        text:
+    password:
+      name: Password
+      selector:
+        text:
+          type: password
+
+ble_disconnect_wifi:
+  name: Bluetooth - forget Wi-Fi
+  description: Clear the frame's Wi-Fi credentials (it will drop off the network - you will need Bluetooth to bring it back).
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    address:
+      name: Bluetooth address
+      description: Optional. Defaults to the address saved for the targeted frame (integration options).
+      selector:
+        text:
+    security:
+      name: BLUFI security
+      description: auto tries both firmware flavours and remembers the one that works.
+      default: auto
+      selector:
+        select:
+          options: [auto, classic, modern]

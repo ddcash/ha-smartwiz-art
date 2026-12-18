@@ -4,10 +4,10 @@
     "step": {
       "user": {
         "title": "SMARTWIZ+ art",
-        "description": "Enter the frame's IP address (give it a DHCP reservation) or its smartwiz-art-<id>.local hostname. It must be powered over USB.",
-        "data": {
-          "host": "Host / IP address",
-          "panel": "Panel size"
+        "description": "How do you want to connect to the frame?",
+        "menu_options": {
+          "bluetooth_pick": "Set up Wi-Fi over Bluetooth (new or reset frame)",
+          "manual": "The frame is already on my network"
         }
       },
       "keys": {
@@ -20,7 +20,7 @@
       },
       "register": {
         "title": "Register frame",
-        "description": "Reset the frame first: delete it from the SMARTWIZ+ phone app, then hold the button for more than 10 seconds until the LED blinks fast. Then press Submit.\n\nRegistering signs this frame out of the phone app; the two cannot be used together."
+        "description": "{provisioned}Reset the frame first: delete it from the SMARTWIZ+ phone app, then hold the button for more than 10 seconds until the LED blinks fast (skip this if you just provisioned it over Bluetooth). Then press Submit.\n\nRegistering signs this frame out of the phone app; the two cannot be used together."
       },
       "import_keys": {
         "title": "Import keys",
@@ -38,6 +38,33 @@
           "immich_api_key": "API key",
           "immich_verify_ssl": "Verify SSL certificate"
         }
+      },
+      "manual": {
+        "title": "SMARTWIZ+ art",
+        "description": "Enter the frame's IP address (give it a DHCP reservation) or its smartwiz-art-<id>.local hostname. It must be powered over USB.",
+        "data": {
+          "host": "Host / IP address",
+          "panel": "Panel size"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "Set up {name}",
+        "description": "Home Assistant found {name} in Bluetooth pairing mode. Next you'll choose its Wi-Fi network and Home Assistant will send the credentials over Bluetooth (through a local adapter or an active ESPHome Bluetooth proxy)."
+      },
+      "bluetooth_pick": {
+        "title": "Choose frame",
+        "description": "Frames in pairing mode (hold the button > 10 s until the LED blinks fast) that Home Assistant can see.",
+        "data": {
+          "ble_address": "Frame"
+        }
+      },
+      "ble_wifi": {
+        "title": "Wi-Fi network",
+        "description": "Networks the frame can see (2.4 GHz only). Type a name for hidden networks.",
+        "data": {
+          "ssid": "Network",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -48,10 +75,14 @@
       "path_not_allowed": "That path is not in an allowed directory.",
       "immich_incomplete": "Enter both the Immich URL and an API key.",
       "immich_auth": "Immich rejected the API key.",
-      "immich_connect": "Cannot reach Immich at that URL."
+      "immich_connect": "Cannot reach Immich at that URL.",
+      "ble_connect": "Could not open a Bluetooth connection. Is the frame in pairing mode and in range of an adapter or an ACTIVE Bluetooth proxy?",
+      "ble_failed": "The frame rejected the Bluetooth request or could not join that Wi-Fi network.",
+      "no_ip": "The frame joined Wi-Fi but did not report an IP address. Check your router and try again."
     },
     "abort": {
-      "already_configured": "This frame is already configured."
+      "already_configured": "This frame is already configured.",
+      "no_ble_devices": "No frames in pairing mode were found over Bluetooth."
     }
   },
   "options": {
@@ -64,7 +95,8 @@
           "user_name": "Name shown as the uploader",
           "immich_url": "Immich URL (blank to disable)",
           "immich_api_key": "Immich API key (blank = keep current)",
-          "immich_verify_ssl": "Verify SSL certificate"
+          "immich_verify_ssl": "Verify SSL certificate",
+          "ble_address": "Bluetooth address (for Bluetooth services, optional)"
         }
       }
     },
@@ -116,6 +148,12 @@
       },
       "wifi": {
         "name": "Wi-Fi"
+      },
+      "ble_link": {
+        "name": "Bluetooth link"
+      },
+      "ble_in_range": {
+        "name": "Bluetooth in range"
       }
     },
     "button": {

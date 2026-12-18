@@ -37,6 +37,8 @@ except ImportError:  # older cores
     from homeassistant.components.dhcp import DhcpServiceInfo
     from homeassistant.components.zeroconf import ZeroconfServiceInfo
 
+from . import ble
+from .blufi import BlufiConnectionError, BlufiError
 from .api import (
     SmartWizArtClient,
     SmartWizArtConnectionError,
@@ -44,6 +46,7 @@ from .api import (
     generate_keypair,
 )
 from .const import (
+    CONF_BLE_ADDRESS,
     CONF_DEVICE_ID,
     CONF_EPD_PUBLIC_KEY,
     CONF_HOST,
@@ -96,6 +99,9 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
         self._panel: str = PANEL_73
         self._data: dict[str, Any] = {}
         self._title = "SMARTWIZ+ art"
+        self._ble_address: str | None = None
+        self._ble_name: str = ""
+        self._ssids: list[str] = []
 
     # ----------------------------------------------------------- discovery
 
@@ -111,11 +117,122 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured(updates={CONF_HOST: host})
         self._host = host
         self.context["title_placeholders"] = {"name": f"SMARTWIZ+ art ({host})"}
-        return await self.async_step_user()
+        return await self.async_step_manual()
+
+    # ------------------------------------------------------------ bluetooth
+
+    async def async_step_bluetooth(self, info) -> ConfigFlowResult:
+        """A frame in pairing mode was seen by HA's Bluetooth stack."""
+        for entry in self._async_current_entries(include_ignore=False):
+            if entry.options.get(CONF_BLE_ADDRESS) == info.address:
+                return self.async_abort(reason="already_configured")
+        await self.async_set_unique_id(info.address)
+        self._abort_if_unique_id_configured()
+        self._ble_address = info.address
+        self._ble_name = info.name or info.address
+        self.context["title_placeholders"] = {"name": self._ble_name}
+        return await self.async_step_bluetooth_confirm()
+
+    async def async_step_bluetooth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            return await self.async_step_ble_wifi()
+        return self.async_show_form(
+            step_id="bluetooth_confirm",
+            description_placeholders={"name": self._ble_name},
+            data_schema=vol.Schema({}),
+        )
+
+    async def async_step_bluetooth_pick(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        frames = ble.discovered_frames(self.hass)
+        if user_input is not None:
+            self._ble_address = user_input[CONF_BLE_ADDRESS]
+            self._ble_name = frames.get(self._ble_address, self._ble_address)
+            return await self.async_step_ble_wifi()
+        if not frames:
+            return self.async_abort(reason="no_ble_devices")
+        return self.async_show_form(
+            step_id="bluetooth_pick",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_BLE_ADDRESS): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {"value": addr, "label": f"{name} ({addr})"}
+                                for addr, name in frames.items()
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_ble_wifi(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the Wi-Fi network and push it to the frame over BLUFI."""
+        errors: dict[str, str] = {}
+        assert self._ble_address
+        if user_input is not None:
+            try:
+                info = await ble.async_provision(
+                    self.hass, self._ble_address, user_input["ssid"].strip(),
+                    user_input.get("password", ""),
+                )
+            except BlufiConnectionError:
+                errors["base"] = "ble_connect"
+            except BlufiError as err:
+                _LOGGER.warning("Bluetooth provisioning failed: %s", err)
+                errors["base"] = "ble_failed"
+            else:
+                ip = info.get("ipv4_addr")
+                if not ip or ip == "0.0.0.0":
+                    errors["base"] = "no_ip"
+                else:
+                    self._host = ip
+                    self._panel = _guess_panel(info.get("model")) or self._panel
+                    if device_id := info.get("device_id"):
+                        await self.async_set_unique_id(device_id)
+                        self._abort_if_unique_id_configured(updates={CONF_HOST: ip})
+                    return self.async_show_form(
+                        step_id="register", errors={}, data_schema=vol.Schema({}),
+                        description_placeholders={"provisioned": f"Joined {user_input['ssid']} as {ip}. "},
+                    )
+        if not self._ssids:
+            try:
+                self._ssids = await ble.async_scan_wifi(self.hass, self._ble_address)
+            except BlufiConnectionError:
+                errors["base"] = "ble_connect"
+            except BlufiError as err:
+                _LOGGER.warning("Wi-Fi scan over Bluetooth failed: %s", err)
+        return self.async_show_form(
+            step_id="ble_wifi",
+            errors=errors,
+            data_schema=vol.Schema(
+                {
+                    vol.Required("ssid"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=self._ssids, custom_value=True,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Optional("password", default=""): PASSWORD,
+                }
+            ),
+        )
 
     # ---------------------------------------------------------------- user
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="user", menu_options=["bluetooth_pick", "manual"]
+        )
+
+    async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             self._host = user_input[CONF_HOST].strip()
             self._panel = user_input[CONF_PANEL]
@@ -123,7 +240,7 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
                 step_id="keys", menu_options=["register", "import_keys"]
             )
         return self.async_show_form(
-            step_id="user",
+            step_id="manual",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_HOST, default=self._host): str,
@@ -159,7 +276,10 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self._store_keys(private, epd_public, status)
 
         return self.async_show_form(
-            step_id="register", errors=errors, data_schema=vol.Schema({})
+            step_id="register",
+            errors=errors,
+            data_schema=vol.Schema({}),
+            description_placeholders={"provisioned": ""},
         )
 
     # ------------------------------------------------------- import keys
@@ -234,7 +354,9 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
             url = (user_input.get(CONF_IMMICH_URL) or "").strip()
             key = (user_input.get(CONF_IMMICH_API_KEY) or "").strip()
             if not url and not key:
-                return self.async_create_entry(title=self._title, data=self._data, options={})
+                return self.async_create_entry(
+                    title=self._title, data=self._data, options=self._base_options()
+                )
             errors = await _validate_immich(
                 self.hass, url, key, user_input.get(CONF_IMMICH_VERIFY_SSL, True)
             )
@@ -243,6 +365,7 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
                     title=self._title,
                     data=self._data,
                     options={
+                        **self._base_options(),
                         CONF_IMMICH_URL: url,
                         CONF_IMMICH_API_KEY: key,
                         CONF_IMMICH_VERIFY_SSL: user_input.get(CONF_IMMICH_VERIFY_SSL, True),
@@ -254,6 +377,9 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
             data_schema=_immich_schema(user_input or {}),
         )
+
+    def _base_options(self) -> dict[str, Any]:
+        return {CONF_BLE_ADDRESS: self._ble_address} if self._ble_address else {}
 
     @staticmethod
     @callback
@@ -306,6 +432,7 @@ class SmartWizArtOptionsFlow(OptionsFlow):
                         CONF_POLL_INTERVAL: int(user_input[CONF_POLL_INTERVAL]),
                         CONF_ROTATE: int(user_input[CONF_ROTATE]),
                         CONF_USER_NAME: user_input[CONF_USER_NAME],
+                        CONF_BLE_ADDRESS: (user_input.get(CONF_BLE_ADDRESS) or "").strip(),
                         CONF_IMMICH_URL: url,
                         CONF_IMMICH_API_KEY: key,
                         CONF_IMMICH_VERIFY_SSL: verify,
@@ -334,6 +461,10 @@ class SmartWizArtOptionsFlow(OptionsFlow):
                     ),
                     vol.Required(
                         CONF_USER_NAME, default=d.get(CONF_USER_NAME, DEFAULT_USER_NAME)
+                    ): str,
+                    vol.Optional(
+                        CONF_BLE_ADDRESS,
+                        description={"suggested_value": d.get(CONF_BLE_ADDRESS, "")},
                     ): str,
                     vol.Optional(
                         CONF_IMMICH_URL,

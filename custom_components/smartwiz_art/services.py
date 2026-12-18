@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -18,10 +18,17 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
-from . import converter
+from . import ble, converter
 from .api import SmartWizArtError
+from .blufi import SECURITY_MODES, BlufiError
 from .const import (
+    CONF_BLE_ADDRESS,
+    CONF_HOST,
     DOMAIN,
+    SERVICE_BLE_DISCONNECT_WIFI,
+    SERVICE_BLE_GET_INFO,
+    SERVICE_BLE_SCAN_WIFI,
+    SERVICE_BLE_SET_WIFI,
     FIT_MODES,
     SERVICE_DISPLAY_CAMERA,
     SERVICE_DISPLAY_IMAGE,
@@ -111,6 +118,34 @@ DEVICE_CONFIG_SCHEMA = vol.Schema(
     },
     extra=vol.ALLOW_EXTRA,
 )
+
+
+_BLE = {
+    **_TARGET,
+    vol.Optional("address"): cv.string,
+    vol.Optional("security", default="auto"): vol.In(["auto", *SECURITY_MODES]),
+}
+BLE_SCHEMA = vol.Schema({**_BLE}, extra=vol.ALLOW_EXTRA)
+BLE_WIFI_SCHEMA = vol.Schema(
+    {
+        **_BLE,
+        vol.Required("ssid"): cv.string,
+        vol.Optional("password", default=""): cv.string,
+    },
+    extra=vol.ALLOW_EXTRA,
+)
+
+
+def _ble_address(hass: HomeAssistant, call: ServiceCall) -> str:
+    """Explicit ``address`` wins; otherwise the targeted frame's saved one."""
+    if address := call.data.get("address"):
+        return address.upper()
+    for manager in _managers(hass, call):
+        if address := manager.entry.options.get(CONF_BLE_ADDRESS):
+            return address
+    raise HomeAssistantError(
+        "No Bluetooth address: pass `address`, or set it in the integration options"
+    )
 
 
 def _managers(hass: HomeAssistant, call: ServiceCall) -> list[FrameManager]:
@@ -288,6 +323,35 @@ def async_register_services(hass: HomeAssistant) -> None:
             if m.coordinator:
                 await m.coordinator.async_request_refresh()
 
+    async def _ble(call: ServiceCall, fn, *args):
+        address = _ble_address(hass, call)
+        try:
+            return await fn(hass, address, *args, security=call.data["security"])
+        except BlufiError as err:
+            raise HomeAssistantError(f"Bluetooth: {err}") from err
+
+    async def ble_get_info(call: ServiceCall) -> dict[str, Any]:
+        return await _ble(call, ble.async_get_info)
+
+    async def ble_scan_wifi(call: ServiceCall) -> dict[str, Any]:
+        return {"ssids": await _ble(call, ble.async_scan_wifi)}
+
+    async def ble_set_wifi(call: ServiceCall) -> dict[str, Any]:
+        info = await _ble(call, ble.async_provision, call.data["ssid"], call.data["password"])
+        ip = info.get("ipv4_addr")
+        if ip and ip != "0.0.0.0":
+            # keep the config entry pointed at the frame's (possibly new) address
+            for m in _managers(hass, call) if not call.data.get("address") else []:
+                if m.entry.data.get(CONF_HOST) != ip:
+                    hass.config_entries.async_update_entry(
+                        m.entry, data={**m.entry.data, CONF_HOST: ip}
+                    )
+                    m.client.host = ip
+        return info
+
+    async def ble_disconnect_wifi(call: ServiceCall) -> None:
+        await _ble(call, ble.async_disconnect_wifi)
+
     for name, handler, schema in (
         (SERVICE_DISPLAY_IMAGE, display_image, DISPLAY_IMAGE_SCHEMA),
         (SERVICE_DISPLAY_CAMERA, display_camera, DISPLAY_CAMERA_SCHEMA),
@@ -299,3 +363,13 @@ def async_register_services(hass: HomeAssistant) -> None:
         (SERVICE_SET_DEVICE_CONFIG, set_device_config, DEVICE_CONFIG_SCHEMA),
     ):
         hass.services.async_register(DOMAIN, name, handler, schema=schema)
+
+    for name, handler, schema, response in (
+        (SERVICE_BLE_GET_INFO, ble_get_info, BLE_SCHEMA, SupportsResponse.ONLY),
+        (SERVICE_BLE_SCAN_WIFI, ble_scan_wifi, BLE_SCHEMA, SupportsResponse.ONLY),
+        (SERVICE_BLE_SET_WIFI, ble_set_wifi, BLE_WIFI_SCHEMA, SupportsResponse.OPTIONAL),
+        (SERVICE_BLE_DISCONNECT_WIFI, ble_disconnect_wifi, BLE_SCHEMA, SupportsResponse.NONE),
+    ):
+        hass.services.async_register(
+            DOMAIN, name, handler, schema=schema, supports_response=response
+        )
