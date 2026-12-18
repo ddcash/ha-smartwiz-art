@@ -1,0 +1,169 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "SMARTWIZ+ art",
+        "description": "Enter the frame's IP address (give it a DHCP reservation) or its smartwiz-art-<id>.local hostname. It must be powered over USB.",
+        "data": {
+          "host": "Host / IP address",
+          "panel": "Panel size"
+        }
+      },
+      "keys": {
+        "title": "Frame keys",
+        "description": "The frame only accepts signed requests. Pair it fresh, or reuse keys from the vendor's example scripts.",
+        "menu_options": {
+          "register": "Register this frame (new keys)",
+          "import_keys": "I already have keys (app_private.der + epd_public_key.der)"
+        }
+      },
+      "register": {
+        "title": "Register frame",
+        "description": "Reset the frame first: delete it from the SMARTWIZ+ phone app, then hold the button for more than 10 seconds until the LED blinks fast. Then press Submit.\n\nRegistering signs this frame out of the phone app; the two cannot be used together."
+      },
+      "import_keys": {
+        "title": "Import keys",
+        "description": "Paths to files readable by Home Assistant (they must be inside an allowed directory such as /config).",
+        "data": {
+          "private_key_path": "Path to app_private.der",
+          "epd_public_key_path": "Path to epd_public_key.der"
+        }
+      },
+      "immich": {
+        "title": "Immich (optional)",
+        "description": "Leave blank to skip. The API key needs the album.read, asset.read and asset.view permissions (add asset.upload and albumAsset.create to upload).",
+        "data": {
+          "immich_url": "Immich URL",
+          "immich_api_key": "API key",
+          "immich_verify_ssl": "Verify SSL certificate"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the frame. Is it on USB power, awake and on the same network?",
+      "register_failed": "The frame refused registration. Reset it (hold the button >10s) and try again.",
+      "bad_key_files": "Could not read those key files.",
+      "keys_rejected": "The frame rejected those keys.",
+      "path_not_allowed": "That path is not in an allowed directory.",
+      "immich_incomplete": "Enter both the Immich URL and an API key.",
+      "immich_auth": "Immich rejected the API key.",
+      "immich_connect": "Cannot reach Immich at that URL."
+    },
+    "abort": {
+      "already_configured": "This frame is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SMARTWIZ+ art options",
+        "data": {
+          "poll_interval": "Status poll interval",
+          "rotate": "Rotate images (clockwise degrees)",
+          "user_name": "Name shown as the uploader",
+          "immich_url": "Immich URL (blank to disable)",
+          "immich_api_key": "Immich API key (blank = keep current)",
+          "immich_verify_ssl": "Verify SSL certificate"
+        }
+      }
+    },
+    "error": {
+      "immich_incomplete": "Enter both the Immich URL and an API key.",
+      "immich_auth": "Immich rejected the API key.",
+      "immich_connect": "Cannot reach Immich at that URL."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_level": {
+        "name": "Battery"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
+      "firmware": {
+        "name": "Firmware"
+      },
+      "displayed_caption": {
+        "name": "Displayed caption"
+      },
+      "displayed_by": {
+        "name": "Displayed by"
+      },
+      "displayed_comment": {
+        "name": "Display comment"
+      },
+      "last_display_request": {
+        "name": "Last display request"
+      },
+      "orientation": {
+        "name": "Orientation"
+      },
+      "now_showing": {
+        "name": "Now showing"
+      },
+      "album_photos": {
+        "name": "Album photos"
+      },
+      "next_change": {
+        "name": "Next photo change"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "Charging"
+      },
+      "wifi": {
+        "name": "Wi-Fi"
+      }
+    },
+    "button": {
+      "refresh_status": {
+        "name": "Refresh status"
+      },
+      "next_photo": {
+        "name": "Next photo"
+      },
+      "refresh_album": {
+        "name": "Refresh album"
+      }
+    },
+    "switch": {
+      "slideshow": {
+        "name": "Album slideshow"
+      }
+    },
+    "number": {
+      "slideshow_interval": {
+        "name": "Slideshow interval"
+      }
+    },
+    "select": {
+      "album": {
+        "name": "Immich album"
+      },
+      "order": {
+        "name": "Photo order",
+        "state": {
+          "shuffle": "Shuffle",
+          "newest_first": "Newest first",
+          "oldest_first": "Oldest first"
+        }
+      },
+      "fit": {
+        "name": "Fit mode",
+        "state": {
+          "cover": "Fill (crop)",
+          "contain": "Fit (letterbox)",
+          "stretch": "Stretch"
+        }
+      }
+    },
+    "image": {
+      "preview": {
+        "name": "Preview"
+      }
+    }
+  }
+}

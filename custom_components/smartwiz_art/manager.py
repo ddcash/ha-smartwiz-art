@@ -1,0 +1,406 @@
+"""Display pipeline + Immich slideshow state for one frame."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import datetime, timedelta
+import logging
+import random
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import converter
+from .api import (
+    SmartWizArtClient,
+    SmartWizArtError,
+    ascii_caption,
+)
+from .const import (
+    ALBUM_NONE,
+    CONF_ROTATE,
+    CONF_USER_NAME,
+    DEFAULT_SLIDESHOW_MINUTES,
+    DEFAULT_USER_NAME,
+    DOMAIN,
+    FIT_COVER,
+    FIT_MODES,
+    MIN_SLIDESHOW_MINUTES,
+    ORDER_MODES,
+    ORDER_NEWEST,
+    ORDER_OLDEST,
+    ORDER_SHUFFLE,
+    PanelSpec,
+)
+from .immich import ImmichClient, ImmichError
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
+    from .coordinator import SmartWizArtCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+STORAGE_VERSION = 1
+
+
+class FrameManager:
+    """Owns everything that is not raw device status."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        client: SmartWizArtClient,
+        panel: PanelSpec,
+        immich: ImmichClient | None,
+    ) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.client = client
+        self.panel = panel
+        self.immich = immich
+        self.coordinator: SmartWizArtCoordinator | None = None
+
+        self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self._lock = asyncio.Lock()
+        self._listeners: list[Callable[[], None]] = []
+        self._unsub_timer: Callable[[], None] | None = None
+        self._unsub_refresh: Callable[[], None] | None = None
+
+        # user-facing, persisted state
+        self.album_id: str | None = None
+        self.order: str = ORDER_SHUFFLE
+        self.fit: str = FIT_COVER
+        self.slideshow: bool = False
+        self.interval_minutes: int = DEFAULT_SLIDESHOW_MINUTES
+        self._queue: list[str] = []
+
+        # runtime state
+        self.albums: dict[str, str] = {}  # id -> name
+        self.assets: dict[str, dict[str, Any]] = {}  # id -> asset (current album)
+        self.current_asset: dict[str, Any] | None = None
+        self.last_source: str | None = None
+        self.last_error: str | None = None
+        self.preview_png: bytes | None = None
+        self.preview_updated: datetime | None = None
+        self.next_change: datetime | None = None
+        self.converting: bool = False
+
+    # ------------------------------------------------------------ listeners
+
+    def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(update)
+
+        def _remove() -> None:
+            if update in self._listeners:
+                self._listeners.remove(update)
+
+        return _remove
+
+    def _notify(self) -> None:
+        for update in list(self._listeners):
+            update()
+
+    # ------------------------------------------------------------ options
+
+    @property
+    def _rotate(self) -> int:
+        return int(self.entry.options.get(CONF_ROTATE, 0))
+
+    @property
+    def _user_name(self) -> str:
+        return self.entry.options.get(CONF_USER_NAME, DEFAULT_USER_NAME)
+
+    # -------------------------------------------------------- persistence
+
+    def _data(self) -> dict[str, Any]:
+        return {
+            "album_id": self.album_id,
+            "order": self.order,
+            "fit": self.fit,
+            "slideshow": self.slideshow,
+            "interval": self.interval_minutes,
+            "queue": self._queue,
+        }
+
+    def _save(self) -> None:
+        self._store.async_delay_save(self._data, 2)
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() or {}
+        self.album_id = data.get("album_id")
+        if data.get("order") in ORDER_MODES:
+            self.order = data["order"]
+        if data.get("fit") in FIT_MODES:
+            self.fit = data["fit"]
+        self.interval_minutes = max(
+            MIN_SLIDESHOW_MINUTES, int(data.get("interval", DEFAULT_SLIDESHOW_MINUTES))
+        )
+        self._queue = list(data.get("queue", []))
+        self.slideshow = bool(data.get("slideshow")) and self.immich is not None
+
+        if self.immich:
+            await self.async_refresh_albums()
+            if self.album_id and self.album_id not in self.albums:
+                _LOGGER.warning("Saved Immich album %s no longer exists", self.album_id)
+                self.album_id = None
+                self.slideshow = False
+        self._reschedule()
+
+    async def async_stop(self) -> None:
+        self._cancel_timer()
+        if self._unsub_refresh:
+            self._unsub_refresh()
+            self._unsub_refresh = None
+        await self._store.async_save(self._data())
+
+    # --------------------------------------------------------- Immich meta
+
+    async def async_refresh_albums(self) -> None:
+        if not self.immich:
+            return
+        try:
+            albums = await self.immich.list_albums()
+        except ImmichError as err:
+            self.last_error = f"Immich: {err}"
+            _LOGGER.warning("Could not list Immich albums: %s", err)
+        else:
+            self.albums = {a["id"]: a.get("albumName", a["id"]) for a in albums}
+        self._notify()
+
+    @property
+    def album_options(self) -> list[str]:
+        return [ALBUM_NONE, *self._option_map().keys()]
+
+    def _option_map(self) -> dict[str, str]:
+        """display name -> album id, de-duplicating identical names."""
+        out: dict[str, str] = {}
+        for album_id, name in sorted(self.albums.items(), key=lambda kv: kv[1].lower()):
+            label = name
+            n = 2
+            while label in out:
+                label = f"{name} ({n})"
+                n += 1
+            out[label] = album_id
+        return out
+
+    @property
+    def album_option(self) -> str:
+        if not self.album_id:
+            return ALBUM_NONE
+        for label, album_id in self._option_map().items():
+            if album_id == self.album_id:
+                return label
+        return ALBUM_NONE
+
+    async def async_select_album(self, option: str) -> None:
+        album_id = None if option == ALBUM_NONE else self._option_map().get(option)
+        if option != ALBUM_NONE and album_id is None:
+            raise HomeAssistantError(f"Unknown Immich album: {option}")
+        self.album_id = album_id
+        self.assets = {}
+        self._queue = []
+        if album_id is None:
+            self.slideshow = False
+        else:
+            try:
+                await self.async_refresh_album_assets()
+            except HomeAssistantError as err:
+                _LOGGER.warning("Album selected but not loaded yet: %s", err)
+        self._reschedule()
+        self._save()
+        self._notify()
+
+    async def async_refresh_album_assets(self) -> None:
+        if not self.immich:
+            raise HomeAssistantError("Immich is not configured for this frame")
+        if not self.album_id:
+            raise HomeAssistantError("No Immich album selected")
+        try:
+            assets = await self.immich.get_album_assets(self.album_id)
+        except ImmichError as err:
+            self.last_error = f"Immich: {err}"
+            self._notify()
+            raise HomeAssistantError(str(err)) from err
+        self.assets = {a["id"]: a for a in assets}
+        self._queue = [i for i in self._queue if i in self.assets]
+        self._notify()
+
+    # ------------------------------------------------------------- display
+
+    async def async_display_bytes(
+        self,
+        data: bytes,
+        *,
+        source: str,
+        caption: str = "",
+        comment: str = "",
+        fit: str | None = None,
+        asset: dict[str, Any] | None = None,
+    ) -> None:
+        """Convert, upload and show an image. Serialised: one at a time."""
+        async with self._lock:
+            self.converting = True
+            self._notify()
+            try:
+                result = await self.hass.async_add_executor_job(
+                    converter.convert_bytes,
+                    data,
+                    self.panel,
+                    fit or self.fit,
+                    self._rotate,
+                )
+                await self.client.show_s6(
+                    result.s6,
+                    self.panel.width,
+                    self.panel.height,
+                    caption=ascii_caption(caption),
+                    user_name=self._user_name,
+                    user_comment=comment or source,
+                )
+            except SmartWizArtError as err:
+                self.last_error = str(err)
+                raise HomeAssistantError(f"Frame error: {err}") from err
+            except HomeAssistantError:
+                raise
+            except Exception as err:  # image decode problems etc.
+                self.last_error = f"Could not process image: {err}"
+                raise HomeAssistantError(self.last_error) from err
+            finally:
+                self.converting = False
+                self._notify()
+
+            self.last_error = None
+            self.last_source = source
+            self.current_asset = asset
+            self.preview_png = result.preview_png
+            self.preview_updated = dt_util.utcnow()
+            self._notify()
+
+        if self.coordinator:
+            # Let the frame settle after an e-paper refresh, then re-poll it.
+            if self._unsub_refresh:
+                self._unsub_refresh()
+
+            async def _refresh(_now: datetime) -> None:
+                self._unsub_refresh = None
+                await self.coordinator.async_request_refresh()
+
+            self._unsub_refresh = async_call_later(self.hass, 5, _refresh)
+
+    # ------------------------------------------------------ Immich display
+
+    def _caption_for(self, asset: dict[str, Any]) -> str:
+        info = asset.get("exifInfo") or {}
+        if info.get("description"):
+            return info["description"]
+        return (asset.get("originalFileName") or "").rsplit(".", 1)[0]
+
+    async def async_display_asset(self, asset_id: str, *, source: str | None = None) -> None:
+        if not self.immich:
+            raise HomeAssistantError("Immich is not configured for this frame")
+        try:
+            asset = self.assets.get(asset_id) or await self.immich.get_asset(asset_id)
+            data = await self.immich.get_preview(asset_id)
+        except ImmichError as err:
+            self.last_error = f"Immich: {err}"
+            self._notify()
+            raise HomeAssistantError(str(err)) from err
+        await self.async_display_bytes(
+            data,
+            source=source or "immich",
+            caption=self._caption_for(asset),
+            comment=f"immich:{asset_id}",
+            asset=asset,
+        )
+
+    def _build_queue(self) -> None:
+        ids = list(self.assets)
+        if self.order == ORDER_SHUFFLE:
+            random.shuffle(ids)
+            last = (self.current_asset or {}).get("id")
+            if len(ids) > 1 and ids[0] == last:
+                ids.append(ids.pop(0))
+        else:
+
+            def key(i: str) -> str:
+                a = self.assets[i]
+                return a.get("fileCreatedAt") or a.get("localDateTime") or ""
+
+            ids.sort(key=key, reverse=(self.order == ORDER_NEWEST))
+        self._queue = ids
+
+    async def async_next_photo(self) -> None:
+        if not self.immich or not self.album_id:
+            raise HomeAssistantError("Select an Immich album first")
+        if not self.assets or not self._queue:
+            await self.async_refresh_album_assets()
+            if not self.assets:
+                raise HomeAssistantError("The selected Immich album has no photos")
+            if not self._queue:
+                self._build_queue()
+        asset_id = self._queue[0]
+        await self.async_display_asset(asset_id, source="immich-album")
+        # Only consume the entry once it actually reached the frame.
+        if self._queue and self._queue[0] == asset_id:
+            self._queue.pop(0)
+        self._save()
+        self._notify()
+
+    async def async_set_order(self, order: str) -> None:
+        self.order = order
+        self._queue = []
+        self._save()
+        self._notify()
+
+    async def async_set_fit(self, fit: str) -> None:
+        self.fit = fit
+        self._save()
+        self._notify()
+
+    # ----------------------------------------------------------- slideshow
+
+    async def async_set_slideshow(self, on: bool) -> None:
+        if on and not (self.immich and self.album_id):
+            raise HomeAssistantError("Select an Immich album before enabling the slideshow")
+        self.slideshow = on
+        self._reschedule()
+        self._save()
+        self._notify()
+
+    async def async_set_interval(self, minutes: int) -> None:
+        self.interval_minutes = max(MIN_SLIDESHOW_MINUTES, int(minutes))
+        self._reschedule()
+        self._save()
+        self._notify()
+
+    def _cancel_timer(self) -> None:
+        if self._unsub_timer:
+            self._unsub_timer()
+            self._unsub_timer = None
+        self.next_change = None
+
+    def _reschedule(self) -> None:
+        self._cancel_timer()
+        if not (self.slideshow and self.immich and self.album_id):
+            return
+        delta = timedelta(minutes=self.interval_minutes)
+        self._unsub_timer = async_track_time_interval(
+            self.hass, self._async_tick, delta
+        )
+        self.next_change = dt_util.utcnow() + delta
+
+    async def _async_tick(self, _now: datetime) -> None:
+        self.next_change = dt_util.utcnow() + timedelta(minutes=self.interval_minutes)
+        self._notify()
+        try:
+            await self.async_next_photo()
+        except HomeAssistantError as err:
+            # Frame asleep / Immich down: skip this cycle, try again next time.
+            _LOGGER.warning("Slideshow update skipped: %s", err)

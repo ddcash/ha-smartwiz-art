@@ -1,0 +1,301 @@
+"""Integration services."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.network import NoURLAvailableError, get_url
+
+from . import converter
+from .api import SmartWizArtError
+from .const import (
+    DOMAIN,
+    FIT_MODES,
+    SERVICE_DISPLAY_CAMERA,
+    SERVICE_DISPLAY_IMAGE,
+    SERVICE_DISPLAY_IMMICH_ASSET,
+    SERVICE_DISPLAY_TEXT,
+    SERVICE_IMMICH_UPLOAD,
+    SERVICE_NEXT_PHOTO,
+    SERVICE_REFRESH_ALBUM,
+    SERVICE_SET_DEVICE_CONFIG,
+)
+from .immich import ImmichError
+
+if TYPE_CHECKING:
+    from .manager import FrameManager
+
+_LOGGER = logging.getLogger(__name__)
+
+_TARGET = {
+    vol.Optional("device_id"): vol.All(cv.ensure_list, [cv.string]),
+    vol.Optional("entity_id"): cv.entity_ids,
+    vol.Optional("area_id"): vol.All(cv.ensure_list, [cv.string]),
+}
+_FIT = {vol.Optional("fit"): vol.In(FIT_MODES)}
+
+_SOURCE = {
+    vol.Optional("url"): cv.string,
+    vol.Optional("path"): cv.string,
+    vol.Optional("media_content_id"): cv.string,
+}
+def _exactly_one_source(data: dict[str, Any]) -> dict[str, Any]:
+    if sum(k in data for k in ("url", "path", "media_content_id")) != 1:
+        raise vol.Invalid("Give exactly one of url, path or media_content_id")
+    return data
+
+
+_ONE_SOURCE = _exactly_one_source
+
+DISPLAY_IMAGE_SCHEMA = vol.All(
+    vol.Schema(
+        {**_TARGET, **_SOURCE, **_FIT, vol.Optional("caption", default=""): cv.string},
+        extra=vol.ALLOW_EXTRA,
+    ),
+    _ONE_SOURCE,
+)
+DISPLAY_CAMERA_SCHEMA = vol.Schema(
+    {
+        **_TARGET,
+        vol.Required("camera_entity_id"): cv.entity_id,
+        **_FIT,
+        vol.Optional("caption", default=""): cv.string,
+    },
+    extra=vol.ALLOW_EXTRA,
+)
+DISPLAY_TEXT_SCHEMA = vol.Schema(
+    {
+        **_TARGET,
+        vol.Optional("title"): cv.string,
+        vol.Required("message"): cv.string,
+        vol.Optional("dark", default=False): cv.boolean,
+    },
+    extra=vol.ALLOW_EXTRA,
+)
+IMMICH_ASSET_SCHEMA = vol.Schema(
+    {**_TARGET, vol.Required("asset_id"): cv.string}, extra=vol.ALLOW_EXTRA
+)
+TARGET_ONLY_SCHEMA = vol.Schema({**_TARGET}, extra=vol.ALLOW_EXTRA)
+IMMICH_UPLOAD_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_TARGET,
+            **_SOURCE,
+            vol.Optional("camera_entity_id"): cv.entity_id,
+            vol.Optional("album"): cv.string,
+            vol.Optional("filename"): cv.string,
+        },
+        extra=vol.ALLOW_EXTRA,
+    ),
+    cv.has_at_least_one_key("url", "path", "media_content_id", "camera_entity_id"),
+)
+DEVICE_CONFIG_SCHEMA = vol.Schema(
+    {
+        **_TARGET,
+        vol.Optional("device_name"): vol.All(cv.string, vol.Length(min=1, max=32)),
+        vol.Optional("utc_offset_min"): vol.All(
+            vol.Coerce(int), vol.Range(min=-720, max=840)
+        ),
+    },
+    extra=vol.ALLOW_EXTRA,
+)
+
+
+def _managers(hass: HomeAssistant, call: ServiceCall) -> list[FrameManager]:
+    """Resolve the frames a call targets (all frames if just one exists)."""
+    entry_ids: set[str] = set()
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+
+    for device_id in call.data.get("device_id", []):
+        if device := dev_reg.async_get(device_id):
+            entry_ids.update(device.config_entries)
+    for entity_id in call.data.get("entity_id", []):
+        if (ent := ent_reg.async_get(entity_id)) and ent.config_entry_id:
+            entry_ids.add(ent.config_entry_id)
+    for area_id in call.data.get("area_id", []):
+        for device in dr.async_entries_for_area(dev_reg, area_id):
+            entry_ids.update(device.config_entries)
+
+    entries = [
+        e
+        for e in hass.config_entries.async_entries(DOMAIN)
+        if e.state is ConfigEntryState.LOADED and (not entry_ids or e.entry_id in entry_ids)
+    ]
+    if not entries:
+        raise HomeAssistantError("No loaded SMARTWIZ+ art frame matches this call")
+    if len(entries) > 1 and not entry_ids:
+        raise HomeAssistantError("More than one frame is configured; choose a target device")
+    return [e.runtime_data.manager for e in entries]
+
+
+async def _fetch_url(hass: HomeAssistant, url: str) -> bytes:
+    if url.startswith("/"):
+        try:
+            url = get_url(hass, prefer_external=False) + url
+        except NoURLAvailableError as err:
+            raise HomeAssistantError("Relative URL given but no HA URL is configured") from err
+    session = async_get_clientsession(hass)
+    try:
+        async with session.get(url, timeout=60) as resp:
+            if resp.status >= 400:
+                raise HomeAssistantError(f"Fetching {url} returned HTTP {resp.status}")
+            return await resp.read()
+    except (OSError, asyncio.TimeoutError) as err:
+        raise HomeAssistantError(f"Could not fetch {url}: {err}") from err
+
+
+async def _read_path(hass: HomeAssistant, path: str) -> bytes:
+    if not hass.config.is_allowed_path(path):
+        raise HomeAssistantError(
+            f"{path} is not in an allowed directory (see allowlist_external_dirs)"
+        )
+    try:
+        return await hass.async_add_executor_job(Path(path).read_bytes)
+    except OSError as err:
+        raise HomeAssistantError(f"Cannot read {path}: {err}") from err
+
+
+async def _load_source(hass: HomeAssistant, data: dict[str, Any]) -> tuple[bytes, str]:
+    """Return (image bytes, label) from url / path / media_content_id / camera."""
+    if data.get("camera_entity_id"):
+        from homeassistant.components.camera import async_get_image
+
+        image = await async_get_image(hass, data["camera_entity_id"])
+        return image.content, data["camera_entity_id"]
+    if url := data.get("url"):
+        return await _fetch_url(hass, url), url
+    if path := data.get("path"):
+        return await _read_path(hass, path), Path(path).name
+    if media_id := data.get("media_content_id"):
+        from homeassistant.components.media_source import async_resolve_media
+
+        play = await async_resolve_media(hass, media_id, None)
+        local = getattr(play, "path", None)
+        if local:
+            return await _read_path(hass, str(local)), Path(local).name
+        return await _fetch_url(hass, play.url), media_id
+    raise HomeAssistantError("No image source given")
+
+
+def async_register_services(hass: HomeAssistant) -> None:
+    """Register services (idempotent)."""
+    if hass.services.has_service(DOMAIN, SERVICE_DISPLAY_IMAGE):
+        return
+
+    async def display_image(call: ServiceCall) -> None:
+        data, label = await _load_source(hass, call.data)
+        for m in _managers(hass, call):
+            await m.async_display_bytes(
+                data,
+                source="service",
+                caption=call.data["caption"] or Path(label).stem,
+                comment=label,
+                fit=call.data.get("fit"),
+            )
+
+    async def display_camera(call: ServiceCall) -> None:
+        data, label = await _load_source(
+            hass, {"camera_entity_id": call.data["camera_entity_id"]}
+        )
+        for m in _managers(hass, call):
+            await m.async_display_bytes(
+                data,
+                source="camera",
+                caption=call.data["caption"],
+                comment=label,
+                fit=call.data.get("fit"),
+            )
+
+    async def display_text(call: ServiceCall) -> None:
+        for m in _managers(hass, call):
+            dark = call.data["dark"]
+            png = await hass.async_add_executor_job(
+                lambda m=m: converter.render_text_card(
+                    m.panel,
+                    call.data.get("title"),
+                    call.data["message"],
+                    background=(0, 0, 0) if dark else (255, 255, 255),
+                    foreground=(255, 255, 255) if dark else (0, 0, 0),
+                    accent=(255, 255, 0) if dark else (134, 0, 0),
+                )
+            )
+            await m.async_display_bytes(
+                png,
+                source="text",
+                caption=call.data.get("title") or "",
+                comment="text card",
+            )
+
+    async def display_immich_asset(call: ServiceCall) -> None:
+        for m in _managers(hass, call):
+            await m.async_display_asset(call.data["asset_id"], source="immich-asset")
+
+    async def next_photo(call: ServiceCall) -> None:
+        for m in _managers(hass, call):
+            await m.async_next_photo()
+
+    async def refresh_album(call: ServiceCall) -> None:
+        for m in _managers(hass, call):
+            await m.async_refresh_albums()
+            if m.album_id:
+                await m.async_refresh_album_assets()
+
+    async def immich_upload(call: ServiceCall) -> None:
+        manager = _managers(hass, call)[0]
+        if not manager.immich:
+            raise HomeAssistantError("Immich is not configured for this frame")
+        data, label = await _load_source(hass, call.data)
+        filename = call.data.get("filename") or Path(label).name
+        if "." not in filename:
+            filename += ".jpg"
+        album_id = manager.album_id
+        if name := call.data.get("album"):
+            matches = [i for i, n in manager.albums.items() if n.lower() == name.lower()]
+            if not matches:
+                raise HomeAssistantError(f"No Immich album named {name!r}")
+            album_id = matches[0]
+        try:
+            result = await manager.immich.upload_asset(data, filename)
+            if album_id:
+                await manager.immich.add_to_album(album_id, [result["id"]])
+        except ImmichError as err:
+            raise HomeAssistantError(f"Immich upload failed: {err}") from err
+        if album_id and album_id == manager.album_id:
+            await manager.async_refresh_album_assets()
+
+    async def set_device_config(call: ServiceCall) -> None:
+        fields = {k: call.data[k] for k in ("device_name", "utc_offset_min") if k in call.data}
+        if not fields:
+            raise HomeAssistantError("Nothing to change")
+        for m in _managers(hass, call):
+            try:
+                await m.client.set_config(**fields)
+            except SmartWizArtError as err:
+                raise HomeAssistantError(f"Frame error: {err}") from err
+            if m.coordinator:
+                await m.coordinator.async_request_refresh()
+
+    for name, handler, schema in (
+        (SERVICE_DISPLAY_IMAGE, display_image, DISPLAY_IMAGE_SCHEMA),
+        (SERVICE_DISPLAY_CAMERA, display_camera, DISPLAY_CAMERA_SCHEMA),
+        (SERVICE_DISPLAY_TEXT, display_text, DISPLAY_TEXT_SCHEMA),
+        (SERVICE_DISPLAY_IMMICH_ASSET, display_immich_asset, IMMICH_ASSET_SCHEMA),
+        (SERVICE_NEXT_PHOTO, next_photo, TARGET_ONLY_SCHEMA),
+        (SERVICE_REFRESH_ALBUM, refresh_album, TARGET_ONLY_SCHEMA),
+        (SERVICE_IMMICH_UPLOAD, immich_upload, IMMICH_UPLOAD_SCHEMA),
+        (SERVICE_SET_DEVICE_CONFIG, set_device_config, DEVICE_CONFIG_SCHEMA),
+    ):
+        hass.services.async_register(DOMAIN, name, handler, schema=schema)

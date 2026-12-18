@@ -1,0 +1,61 @@
+"""Buttons."""
+
+from __future__ import annotations
+
+from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from . import SmartWizArtConfigEntry
+from .entity import FrameManagerEntity
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: SmartWizArtConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    data = entry.runtime_data
+    entities: list[ButtonEntity] = [RefreshStatusButton(data.coordinator, data.manager)]
+    if data.manager.immich:
+        entities += [
+            NextPhotoButton(data.coordinator, data.manager),
+            RefreshAlbumButton(data.coordinator, data.manager),
+        ]
+    async_add_entities(entities)
+
+
+class RefreshStatusButton(FrameManagerEntity, ButtonEntity):
+    _attr_translation_key = "refresh_status"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, manager) -> None:
+        super().__init__(coordinator, manager, "refresh_status")
+        self._coordinator = coordinator
+
+    async def async_press(self) -> None:
+        await self._coordinator.async_request_refresh()
+
+
+class NextPhotoButton(FrameManagerEntity, ButtonEntity):
+    _attr_translation_key = "next_photo"
+
+    def __init__(self, coordinator, manager) -> None:
+        super().__init__(coordinator, manager, "next_photo")
+
+    async def async_press(self) -> None:
+        await self.manager.async_next_photo()
+
+
+class RefreshAlbumButton(FrameManagerEntity, ButtonEntity):
+    _attr_translation_key = "refresh_album"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator, manager) -> None:
+        super().__init__(coordinator, manager, "refresh_album")
+
+    async def async_press(self) -> None:
+        await self.manager.async_refresh_albums()
+        if self.manager.album_id:
+            await self.manager.async_refresh_album_assets()

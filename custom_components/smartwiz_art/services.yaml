@@ -1,0 +1,147 @@
+display_image:
+  name: Display image
+  description: Convert an image (URL, file or media-source item) to the panel's colours and show it.
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    url:
+      name: URL
+      description: http(s) URL, or an HA-relative path such as /local/photo.jpg.
+      selector:
+        text:
+    path:
+      name: File path
+      description: File inside an allowed directory (e.g. /config/www/photo.jpg).
+      selector:
+        text:
+    media_content_id:
+      name: Media
+      description: A Home Assistant media-source item.
+      selector:
+        media:
+    caption:
+      name: Caption
+      description: ASCII caption stored with the image (max 64 characters).
+      selector:
+        text:
+    fit:
+      name: Fit
+      description: cover crops to fill, contain letterboxes in white, stretch ignores aspect.
+      selector:
+        select:
+          options: [cover, contain, stretch]
+
+display_camera:
+  name: Display camera snapshot
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    camera_entity_id:
+      name: Camera
+      required: true
+      selector:
+        entity:
+          domain: camera
+    caption:
+      selector:
+        text:
+    fit:
+      selector:
+        select:
+          options: [cover, contain, stretch]
+
+display_text:
+  name: Display text card
+  description: Render a title and message as a card, e.g. for a notice or reminder.
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    title:
+      selector:
+        text:
+    message:
+      required: true
+      selector:
+        text:
+          multiline: true
+    dark:
+      name: Dark card
+      description: White text on black instead of black on white.
+      default: false
+      selector:
+        boolean:
+
+display_immich_asset:
+  name: Display Immich photo
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    asset_id:
+      name: Asset ID
+      required: true
+      selector:
+        text:
+
+next_photo:
+  name: Next album photo
+  description: Show the next photo from the selected Immich album.
+  target:
+    device:
+      integration: smartwiz_art
+
+refresh_album:
+  name: Refresh Immich albums
+  description: Re-read the album list and the selected album's photos.
+  target:
+    device:
+      integration: smartwiz_art
+
+immich_upload:
+  name: Upload to Immich
+  description: Upload an image (URL, file, media item or camera snapshot) to Immich, optionally into an album.
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    url:
+      selector:
+        text:
+    path:
+      selector:
+        text:
+    media_content_id:
+      selector:
+        media:
+    camera_entity_id:
+      selector:
+        entity:
+          domain: camera
+    album:
+      name: Album name
+      description: Defaults to the album currently selected on the frame.
+      selector:
+        text:
+    filename:
+      selector:
+        text:
+
+set_device_config:
+  name: Set frame settings
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    device_name:
+      selector:
+        text:
+    utc_offset_min:
+      name: UTC offset (minutes)
+      selector:
+        number:
+          min: -720
+          max: 840
+          mode: box
