@@ -115,6 +115,12 @@ DEVICE_CONFIG_SCHEMA = vol.Schema(
         vol.Optional("utc_offset_min"): vol.All(
             vol.Coerce(int), vol.Range(min=-720, max=840)
         ),
+        # Matter On/Off switch behaviour (vendor-defined values, passed through as given)
+        vol.Optional("matter_on_event"): vol.Any(bool, int, cv.string),
+        vol.Optional("matter_off_event"): vol.Any(bool, int, cv.string),
+        vol.Optional("matter_operation_mode"): vol.Any(bool, int, cv.string),
+        vol.Optional("matter_on_action"): vol.Any(bool, int, cv.string),
+        vol.Optional("matter_off_action"): vol.Any(bool, int, cv.string),
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -313,6 +319,15 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def set_device_config(call: ServiceCall) -> None:
         fields = {k: call.data[k] for k in ("device_name", "utc_offset_min") if k in call.data}
+        for short, wire in (
+            ("matter_on_event", "enable_matter_onoff_on_event"),
+            ("matter_off_event", "enable_matter_onoff_off_event"),
+            ("matter_operation_mode", "enable_matter_onoff_operation_mode"),
+            ("matter_on_action", "enable_matter_onoff_on_action"),
+            ("matter_off_action", "enable_matter_onoff_off_action"),
+        ):
+            if short in call.data:
+                fields[wire] = call.data[short]
         if not fields:
             raise HomeAssistantError("Nothing to change")
         for m in _managers(hass, call):

@@ -292,3 +292,15 @@ async def test_bluetooth_pick_without_devices_aborts(hass):
             r["flow_id"], {"next_step_id": "bluetooth_pick"}
         )
     assert r["type"] is FlowResultType.ABORT and r["reason"] == "no_ble_devices"
+
+
+async def test_matter_option_uses_http_setup(hass, servers):
+    frame, _immich = servers
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    assert "matter" in r["menu_options"]
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "matter"})
+    assert r["type"] is FlowResultType.FORM and r["step_id"] == "matter"
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"host": frame.host, "panel": "7.3"}
+    )
+    assert r["type"] is FlowResultType.MENU and r["step_id"] == "keys"

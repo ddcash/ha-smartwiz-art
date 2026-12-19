@@ -235,7 +235,49 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="user", menu_options=["bluetooth_pick", "manual"]
+            step_id="user", menu_options=["bluetooth_pick", "matter", "manual"]
+        )
+
+    async def async_step_matter(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Frame already commissioned with Matter: it is on Wi-Fi, so find its IP and use HTTP."""
+        found = ""
+        if user_input is not None:
+            return await self.async_step_manual(user_input)
+        from homeassistant.helpers import device_registry as dr
+
+        registry = dr.async_get(self.hass)
+        serial = ""
+        for dev in registry.devices.values():
+            if not any(i[0] == "matter" for i in dev.identifiers):
+                continue
+            blob = f"{dev.name} {dev.name_by_user} {dev.model} {dev.manufacturer}"
+            if re.search(r"smartwiz", blob, re.I):
+                found = dev.name_by_user or dev.name or "SMARTWIZ+ art"
+                serial = dev.serial_number or ""
+                break
+        if serial and not self._host:
+            try:
+                infos = await asyncio.wait_for(
+                    self.hass.loop.getaddrinfo(
+                        f"smartwiz-art-{serial.lower()}.local", 80, family=socket.AF_INET
+                    ),
+                    timeout=4,
+                )
+                self._host = infos[0][4][0]
+            except (OSError, asyncio.TimeoutError, IndexError):
+                pass
+        return self.async_show_form(
+            step_id="matter",
+            description_placeholders={
+                "found": f"Matter device found in Home Assistant: {found}. " if found else "",
+                "ip": f"Found its address: {self._host}. " if self._host else "Could not look up its IP automatically - check your router. ",
+            },
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST, default=self._host): str,
+                    vol.Required(CONF_PANEL, default=self._panel): PANEL_SELECT,
+                }
+            ),
         )
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

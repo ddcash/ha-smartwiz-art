@@ -145,6 +145,31 @@ set_device_config:
           min: -720
           max: 840
           mode: box
+    matter_on_event:
+      name: Matter On event
+      description: Vendor-defined value for the Matter On/Off "on" event (passed through as given; see README).
+      selector:
+        text:
+    matter_off_event:
+      name: Matter Off event
+      description: Vendor-defined value for the Matter On/Off "off" event.
+      selector:
+        text:
+    matter_operation_mode:
+      name: Matter operation mode
+      description: Vendor-defined Matter On/Off operation mode.
+      selector:
+        text:
+    matter_on_action:
+      name: Matter On action
+      description: Vendor-defined action the frame runs when Matter says On.
+      selector:
+        text:
+    matter_off_action:
+      name: Matter Off action
+      description: Vendor-defined action the frame runs when Matter says Off.
+      selector:
+        text:
 
 ble_get_info:
   name: Bluetooth - get frame info

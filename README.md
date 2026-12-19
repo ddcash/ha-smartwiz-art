@@ -58,6 +58,20 @@ Keys are stored in the config entry (`.storage`); protect your HA backups accord
 * After `ble_disconnect_wifi` the frame is off the network: only Bluetooth (or a factory reset) brings it back.
 * To use the Bluetooth services on an existing frame, add its address in *Configure* (or pass `address:` per call).
 
+## Matter
+
+A frame commissioned with Matter is simply a Wi-Fi device, so choose **The frame is already set up with Matter** when
+adding the integration: HA looks for the Matter device, tries to resolve the frame's address, and sets it up over the
+normal HTTP API. Everything (image upload, Immich albums/slideshow, choosing the displayed image, device settings)
+works through that connection.
+
+Matter itself can only carry an **On/Off switch** on this frame - there is no Matter cluster for images - so the
+Immich/display features cannot run over Matter alone. The On/Off behaviour (what the frame does when it receives
+Matter On/Off) is configurable with `smartwiz_art.set_device_config` (`matter_on_event`, `matter_off_event`,
+`matter_operation_mode`, `matter_on_action`, `matter_off_action`). The vendor does not document the accepted values, so
+they are passed through unchanged; I haven't verified them on hardware.
+Registering over HTTP may sign the frame out of the phone app; whether it affects the Matter fabric is untested.
+
 ## Entities (per frame)
 
 `select` Immich album · Photo order · Fit mode, `switch` Album slideshow, `number` Slideshow interval,

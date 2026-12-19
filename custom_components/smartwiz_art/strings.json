@@ -7,7 +7,8 @@
         "description": "How do you want to connect to the frame?",
         "menu_options": {
           "bluetooth_pick": "Set up Wi-Fi over Bluetooth (new or reset frame)",
-          "manual": "The frame is already on my network"
+          "manual": "The frame is already on my network",
+          "matter": "The frame is already set up with Matter"
         }
       },
       "keys": {
@@ -64,6 +65,14 @@
         "data": {
           "ssid": "Network",
           "password": "Password"
+        }
+      },
+      "matter": {
+        "title": "SMARTWIZ+ art (Matter)",
+        "description": "{found}{ip}A Matter frame is on your Wi-Fi, so Home Assistant controls it directly over the network (images, Immich albums, display) - Matter itself only offers an on/off switch. Confirm the address and panel size.",
+        "data": {
+          "host": "Host / IP address",
+          "panel": "Panel size"
         }
       }
     },
