@@ -78,11 +78,47 @@ class ImmichClient:
     async def get_album_assets(self, album_id: str) -> list[dict[str, Any]]:
         """Image assets in an album (videos and trashed items skipped)."""
         album = await self._request("GET", f"/albums/{album_id}")
-        return [
-            a
-            for a in album.get("assets", [])
-            if a.get("type") == "IMAGE" and not a.get("isTrashed")
+        raw = album.get("assets") or []
+        count = album.get("assetCount", len(raw))
+        if not raw and count:
+            # newer servers / limited keys may omit the embedded list: search instead
+            _LOGGER.debug(
+                "Album %s reports %s assets but returned none inline; using search",
+                album_id, count,
+            )
+            raw = await self._search_album(album_id)
+        images = [
+            a for a in raw
+            if str(a.get("type", "")).upper() == "IMAGE" and not a.get("isTrashed")
         ]
+        _LOGGER.debug(
+            "Immich album %s: assetCount=%s, listed=%s, images=%s, types=%s",
+            album_id, count, len(raw), len(images),
+            sorted({str(a.get("type")) for a in raw}),
+        )
+        if not images:
+            _LOGGER.warning(
+                "Immich album %s has no usable photos (assetCount=%s, listed=%s). "
+                "If the album has photos, check the API key permissions "
+                "(album.read, asset.read, asset.view) or use an all-access key.",
+                album_id, count, len(raw),
+            )
+        return images
+
+    async def _search_album(self, album_id: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        page: int | None = 1
+        while page:
+            res = await self._request(
+                "POST",
+                "/search/metadata",
+                json={"albumIds": [album_id], "type": "IMAGE", "page": page, "size": 250},
+            )
+            block = res.get("assets", res)
+            out.extend(block.get("items", []))
+            nxt = block.get("nextPage")
+            page = int(nxt) if nxt else None
+        return out
 
     async def get_asset(self, asset_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/assets/{asset_id}")
