@@ -112,6 +112,7 @@ async def _run_once(
 
     step = "setup"
     try:
+        await _ensure_services(client)
         try:
             for svc in client.services:
                 _LOGGER.debug(
@@ -129,6 +130,11 @@ async def _run_once(
             try:
                 await client.write_gatt_char(UUID_WRITE, data, response=use_response)
             except BleakError as err:
+                if "Service Discovery" in str(err):
+                    # proxy handed back an undiscovered client: discover, retry
+                    await _ensure_services(client, force=True)
+                    await client.write_gatt_char(UUID_WRITE, data, response=use_response)
+                    return
                 if not use_response:
                     raise
                 _LOGGER.debug("Write with response failed (%s); retrying without", err)
@@ -155,6 +161,23 @@ async def _run_once(
             await client.disconnect()
         except Exception:  # noqa: BLE001
             pass
+
+
+async def _ensure_services(client: Any, force: bool = False) -> None:
+    """Make sure GATT services are resolved (ESPHome proxies can skip this)."""
+    get_services = getattr(client, "get_services", None)
+    if get_services is None:
+        return
+    try:
+        have = bool(client.services) and bool(list(client.services))
+    except Exception:  # noqa: BLE001  (bleak raises if discovery never ran)
+        have = False
+    if have and not force:
+        return
+    try:
+        await get_services()
+    except TypeError:
+        await get_services(dangerous_use_bleak_cache=False)
 
 
 # -------------------------------------------------------- high-level helpers
