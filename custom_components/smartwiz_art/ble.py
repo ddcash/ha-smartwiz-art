@@ -110,20 +110,46 @@ async def _run_once(
     except (BleakError, TimeoutError) as err:
         raise BlufiConnectionError(f"Could not connect to {address}: {err}") from err
 
+    step = "setup"
     try:
+        try:
+            for svc in client.services:
+                _LOGGER.debug(
+                    "GATT %s: service %s: %s", address, svc.uuid,
+                    [(c.uuid, list(c.properties)) for c in svc.characteristics],
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
+        use_response = True
+
         async def _write(data: bytes) -> None:
-            await client.write_gatt_char(UUID_WRITE, data, response=True)
+            nonlocal use_response, step
+            step = f"write {len(data)} bytes"
+            try:
+                await client.write_gatt_char(UUID_WRITE, data, response=use_response)
+            except BleakError as err:
+                if not use_response:
+                    raise
+                _LOGGER.debug("Write with response failed (%s); retrying without", err)
+                use_response = False
+                await client.write_gatt_char(UUID_WRITE, data, response=False)
 
         session = BlufiSession(
             _write, mtu=getattr(client, "mtu_size", 23) or 23, security=mode, timeout=timeout
         )
+        step = "subscribe to notifications"
         await client.start_notify(UUID_NOTIFY, lambda _c, data: session.feed(bytes(data)))
+        step = "security negotiation"
         await session.negotiate()
+        step = "device info"
         info = await session.get_device_info()
         _working_security[address] = mode
+        step = "action"
         return await action(session, info)
     except BleakError as err:
-        raise BlufiConnectionError(f"Bluetooth error: {err}") from err
+        _LOGGER.warning("BLUFI %s mode failed at step '%s': %s", mode, step, err)
+        raise BlufiConnectionError(f"Bluetooth error during {step}: {err}") from err
     finally:
         try:
             await client.disconnect()
