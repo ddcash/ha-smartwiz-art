@@ -320,3 +320,20 @@ async def test_next_photo_never_repeats_current(hass, servers):
         )
         shown.append(frame.displayed[-1]["user_comment"])
     assert all(a != b for a, b in zip(shown, shown[1:])), shown
+
+
+async def test_export_keys_writes_der_files(hass, servers):
+    import base64
+    import os
+
+    frame, immich = servers
+    entry = await _setup(hass, frame, immich)
+    res = await hass.services.async_call(
+        DOMAIN, "export_keys", {}, blocking=True, return_response=True
+    )
+    paths = next(iter(res.values()))
+    with open(paths["private_key"], "rb") as fh:
+        assert fh.read() == base64.b64decode(entry.data["private_key"])
+    with open(paths["frame_public_key"], "rb") as fh:
+        assert fh.read() == base64.b64decode(entry.data["epd_public_key"])
+    assert os.path.basename(paths["private_key"]) == "app_private.der"

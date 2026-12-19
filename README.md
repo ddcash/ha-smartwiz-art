@@ -41,7 +41,12 @@ Built on the vendor's local HTTP API – no cloud, no phone app.
 5. Optional Immich step: server URL + API key (permissions: `album.read`, `asset.read`, `asset.view`;
    add `asset.upload` + `albumAsset.create` for uploads – or use an all-access key).
 
-Keys are stored in the config entry (`.storage`); protect your HA backups accordingly.
+Keys are stored in the config entry (`.storage/core.config_entries`, base64 DER); protect your HA backups accordingly.
+
+**Moving to another Home Assistant:** restore a backup, or run the `smartwiz_art.export_keys` service (Developer tools →
+Actions). It writes `app_private.der` and `epd_public_key.der` to `/config/smartwiz_art_keys/<device id>/`. Copy that
+folder to the new server's `/config` and choose **I already have keys** when adding the frame there. Delete the
+exported files afterwards: anyone holding the private key can control the frame.
 
 ## Bluetooth notes
 

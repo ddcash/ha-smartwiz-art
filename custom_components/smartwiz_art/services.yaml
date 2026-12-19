@@ -260,3 +260,17 @@ ble_disconnect_wifi:
       selector:
         select:
           options: [auto, classic, modern]
+
+export_keys:
+  name: Export frame keys
+  description: Save app_private.der and epd_public_key.der to a folder under /config so the frame can be set up on another Home Assistant ("I already have keys"). Keep these files private.
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    folder:
+      name: Folder
+      description: Folder under the config directory (a sub-folder per frame is created).
+      default: smartwiz_art_keys
+      selector:
+        text:

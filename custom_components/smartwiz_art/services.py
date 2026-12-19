@@ -23,7 +23,9 @@ from .api import SmartWizArtError
 from .blufi import SECURITY_MODES, BlufiError
 from .const import (
     CONF_BLE_ADDRESS,
+    CONF_EPD_PUBLIC_KEY,
     CONF_HOST,
+    CONF_PRIVATE_KEY,
     DOMAIN,
     SERVICE_BLE_DISCONNECT_WIFI,
     SERVICE_BLE_GET_INFO,
@@ -37,6 +39,7 @@ from .const import (
     SERVICE_IMMICH_UPLOAD,
     SERVICE_NEXT_PHOTO,
     SERVICE_REFRESH_ALBUM,
+    SERVICE_EXPORT_KEYS,
     SERVICE_SET_DEVICE_CONFIG,
 )
 from .immich import ImmichError
@@ -107,6 +110,10 @@ IMMICH_UPLOAD_SCHEMA = vol.All(
         extra=vol.ALLOW_EXTRA,
     ),
     cv.has_at_least_one_key("url", "path", "media_content_id", "camera_entity_id"),
+)
+EXPORT_KEYS_SCHEMA = vol.Schema(
+    {**_TARGET, vol.Optional("folder", default="smartwiz_art_keys"): cv.string},
+    extra=vol.ALLOW_EXTRA,
 )
 DEVICE_CONFIG_SCHEMA = vol.Schema(
     {
@@ -317,6 +324,38 @@ def async_register_services(hass: HomeAssistant) -> None:
         if album_id and album_id == manager.album_id:
             await manager.async_refresh_album_assets()
 
+    async def export_keys(call: ServiceCall) -> dict[str, Any]:
+        """Write app_private.der + epd_public_key.der so another HA can import them."""
+        import base64
+        import os
+
+        results = {}
+        for m in _managers(hass, call):
+            folder = hass.config.path(call.data["folder"], m.client.device_id or m.entry.entry_id)
+            if not hass.config.is_allowed_path(folder):
+                raise HomeAssistantError(f"{folder} is not an allowed directory (see allowlist_external_dirs)")
+
+            def _write() -> None:
+                os.makedirs(folder, exist_ok=True)
+                for name, key in (
+                    ("app_private.der", CONF_PRIVATE_KEY),
+                    ("epd_public_key.der", CONF_EPD_PUBLIC_KEY),
+                ):
+                    path = os.path.join(folder, name)
+                    with open(path, "wb") as fh:
+                        fh.write(base64.b64decode(m.entry.data[key]))
+                    try:
+                        os.chmod(path, 0o600)
+                    except OSError:
+                        pass
+
+            await hass.async_add_executor_job(_write)
+            results[m.entry.title] = {
+                "private_key": os.path.join(folder, "app_private.der"),
+                "frame_public_key": os.path.join(folder, "epd_public_key.der"),
+            }
+        return results
+
     async def set_device_config(call: ServiceCall) -> None:
         fields = {k: call.data[k] for k in ("device_name", "utc_offset_min") if k in call.data}
         for short, wire in (
@@ -378,6 +417,11 @@ def async_register_services(hass: HomeAssistant) -> None:
         (SERVICE_SET_DEVICE_CONFIG, set_device_config, DEVICE_CONFIG_SCHEMA),
     ):
         hass.services.async_register(DOMAIN, name, handler, schema=schema)
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_EXPORT_KEYS, export_keys, schema=EXPORT_KEYS_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
     for name, handler, schema, response in (
         (SERVICE_BLE_GET_INFO, ble_get_info, BLE_SCHEMA, SupportsResponse.ONLY),
