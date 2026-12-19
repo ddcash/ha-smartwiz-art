@@ -322,14 +322,16 @@ async def test_next_photo_never_repeats_current(hass, servers):
     assert all(a != b for a, b in zip(shown, shown[1:])), shown
 
 
-async def test_export_keys_writes_der_files(hass, servers):
+async def test_export_keys_writes_der_files(hass, servers, tmp_path):
     import base64
     import os
 
     frame, immich = servers
     entry = await _setup(hass, frame, immich)
+    hass.config.allowlist_external_dirs.add(str(tmp_path))
     res = await hass.services.async_call(
-        DOMAIN, "export_keys", {}, blocking=True, return_response=True
+        DOMAIN, "export_keys", {"folder": str(tmp_path / "keys")},
+        blocking=True, return_response=True,
     )
     paths = next(iter(res.values()))
     with open(paths["private_key"], "rb") as fh:
