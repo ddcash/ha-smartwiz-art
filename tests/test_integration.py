@@ -304,3 +304,19 @@ async def test_matter_option_uses_http_setup(hass, servers):
         r["flow_id"], {"host": frame.host, "panel": "7.3"}
     )
     assert r["type"] is FlowResultType.MENU and r["step_id"] == "keys"
+
+
+async def test_next_photo_never_repeats_current(hass, servers):
+    frame, immich = servers
+    await _setup(hass, frame, immich)
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.art_frame_immich_album", "option": "Holiday"}, blocking=True,
+    )
+    shown = []
+    for _ in range(10):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": "button.art_frame_next_photo"}, blocking=True
+        )
+        shown.append(frame.displayed[-1]["user_comment"])
+    assert all(a != b for a, b in zip(shown, shown[1:])), shown

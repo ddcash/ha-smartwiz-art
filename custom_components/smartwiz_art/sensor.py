@@ -23,6 +23,24 @@ from .entity import FrameManagerEntity, FrameStatusEntity
 from .manager import FrameManager
 
 
+_LEVEL_KEYS = ("level", "percent", "percentage", "capacity", "soc", "battery_level", "remaining")
+
+
+def _battery_level(d: dict[str, Any]) -> Any:
+    """Battery %, tolerating the vendor's undocumented field names."""
+    b = d.get("battery_status")
+    if isinstance(b, dict):
+        for key in _LEVEL_KEYS:
+            if isinstance(b.get(key), (int, float)):
+                return b[key]
+    elif isinstance(b, (int, float)):
+        return b
+    for key in ("battery_level", "battery_percent", "battery"):
+        if isinstance(d.get(key), (int, float)):
+            return d[key]
+    return None
+
+
 def _ts(value: str | None) -> datetime | None:
     return dt_util.parse_datetime(value) if value else None
 
@@ -39,7 +57,7 @@ STATUS_SENSORS: tuple[StatusSensorDescription, ...] = (
         device_class=SensorDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda d: (d.get("battery_status") or {}).get("level"),
+        value_fn=_battery_level,
     ),
     StatusSensorDescription(
         key="battery_voltage",
@@ -120,6 +138,14 @@ class StatusSensor(FrameStatusEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return self.entity_description.value_fn(self.coordinator.data or {})
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.key != "battery_level":
+            return None
+        data = self.coordinator.data or {}
+        # raw values, so odd readings can be checked against what the frame really says
+        return {"battery_status_raw": data.get("battery_status"), "status_keys": sorted(data)}
 
 
 class NowShowingSensor(FrameManagerEntity, SensorEntity):

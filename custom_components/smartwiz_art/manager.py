@@ -76,6 +76,7 @@ class FrameManager:
         # user-facing, persisted state
         self.album_id: str | None = None
         self.order: str = ORDER_SHUFFLE
+        self._next_lock = asyncio.Lock()
         self.fit: str = FIT_COVER
         self.slideshow: bool = False
         self.interval_minutes: int = DEFAULT_SLIDESHOW_MINUTES
@@ -345,13 +346,24 @@ class FrameManager:
                 raise HomeAssistantError("The selected Immich album has no photos")
             if not self._queue:
                 self._build_queue()
-        asset_id = self._queue[0]
-        await self.async_display_asset(asset_id, source="immich-album")
-        # Only consume the entry once it actually reached the frame.
-        if self._queue and self._queue[0] == asset_id:
-            self._queue.pop(0)
-        self._save()
-        self._notify()
+        async with self._next_lock:  # rapid double-presses must not race to one photo
+            # drop photos that left the album, and never repeat the one on screen
+            self._queue = [i for i in self._queue if i in self.assets]
+            cur = (self.current_asset or {}).get("id")
+            if len(self.assets) > 1:
+                if not self._queue or all(i == cur for i in self._queue):
+                    self._build_queue()
+                if self._queue and self._queue[0] == cur:
+                    self._queue.append(self._queue.pop(0))
+            elif not self._queue:
+                self._build_queue()
+            asset_id = self._queue[0]
+            await self.async_display_asset(asset_id, source="immich-album")
+            # Only consume the entry once it actually reached the frame.
+            if self._queue and self._queue[0] == asset_id:
+                self._queue.pop(0)
+            self._save()
+            self._notify()
 
     async def async_set_order(self, order: str) -> None:
         self.order = order
