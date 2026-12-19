@@ -76,7 +76,7 @@
       "immich_incomplete": "Enter both the Immich URL and an API key.",
       "immich_auth": "Immich rejected the API key.",
       "immich_connect": "Cannot reach Immich at that URL.",
-      "ble_connect": "Could not open a Bluetooth connection. Is the frame in pairing mode and in range of an adapter or an ACTIVE Bluetooth proxy?",
+      "ble_connect": "Could not open a Bluetooth connection: {detail}. Is the frame in pairing mode and in range of an adapter or an ACTIVE Bluetooth proxy?",
       "ble_failed": "The frame rejected the Bluetooth request or could not join that Wi-Fi network.",
       "no_ip": "The frame joined Wi-Fi but did not report an IP address. Check your router and try again."
     },

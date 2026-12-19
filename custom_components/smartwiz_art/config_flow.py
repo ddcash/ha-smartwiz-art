@@ -101,6 +101,7 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
         self._title = "SMARTWIZ+ art"
         self._ble_address: str | None = None
         self._ble_name: str = ""
+        self._ble_error: str = ""
         self._ssids: list[str] = []
 
     # ----------------------------------------------------------- discovery
@@ -183,7 +184,9 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
                     self.hass, self._ble_address, user_input["ssid"].strip(),
                     user_input.get("password", ""),
                 )
-            except BlufiConnectionError:
+            except BlufiConnectionError as err:
+                _LOGGER.warning("Bluetooth connection failed: %s", err)
+                self._ble_error = str(err)
                 errors["base"] = "ble_connect"
             except BlufiError as err:
                 _LOGGER.warning("Bluetooth provisioning failed: %s", err)
@@ -205,13 +208,16 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
         if not self._ssids:
             try:
                 self._ssids = await ble.async_scan_wifi(self.hass, self._ble_address)
-            except BlufiConnectionError:
+            except BlufiConnectionError as err:
+                _LOGGER.warning("Bluetooth connection failed: %s", err)
+                self._ble_error = str(err)
                 errors["base"] = "ble_connect"
             except BlufiError as err:
                 _LOGGER.warning("Wi-Fi scan over Bluetooth failed: %s", err)
         return self.async_show_form(
             step_id="ble_wifi",
             errors=errors,
+            description_placeholders={"detail": self._ble_error},
             data_schema=vol.Schema(
                 {
                     vol.Required("ssid"): SelectSelector(
