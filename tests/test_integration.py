@@ -5,6 +5,7 @@ Run with a venv that has that package:  python -m pytest tests/test_integration.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -355,3 +356,46 @@ async def test_matter_image_upload_does_not_change_screen(hass, servers):
         DOMAIN, "set_device_config",
         {"matter_on_event": True, "matter_on_action": "display-image"}, blocking=True,
     )
+
+
+async def test_asleep_frame_gets_photo_when_it_wakes(hass, servers):
+    from datetime import timedelta
+
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from custom_components.smartwiz_art.api import SmartWizArtConnectionError
+
+    frame, immich = servers
+    entry = await _setup(hass, frame, immich)
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.art_frame_immich_album", "option": "Holiday"}, blocking=True,
+    )
+    manager = entry.runtime_data.manager
+    real = manager.client.show_s6
+    asleep = {"v": True}
+
+    async def flaky(*args, **kwargs):
+        if asleep["v"]:
+            raise SmartWizArtConnectionError("timeout")
+        return await real(*args, **kwargs)
+
+    manager.client.show_s6 = flaky
+    with pytest.raises(HomeAssistantError, match="asleep"):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": "button.art_frame_next_photo"}, blocking=True
+        )
+    assert manager.waiting_for_wake
+    assert len(frame.displayed) == 0
+
+    asleep["v"] = False  # the frame wakes up and answers
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
+    for _ in range(50):  # real sockets: give the HTTP round-trips a moment
+        await hass.async_block_till_done()
+        if frame.displayed:
+            break
+        await asyncio.sleep(0.1)
+    assert len(frame.displayed) == 1
+    assert not manager.waiting_for_wake

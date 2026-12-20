@@ -37,7 +37,7 @@ class SmartWizArtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await self.client.get_status()
+            return await self.client.get_status(timeout=12)
         except SmartWizArtError as err:
             # Battery powered frames sleep; this is expected, not an error.
             raise UpdateFailed(str(err)) from err

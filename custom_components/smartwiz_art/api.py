@@ -209,8 +209,8 @@ class SmartWizArtClient:
     async def unregister(self) -> None:
         await self._post({"command": "device_unregister_request"})
 
-    async def get_status(self) -> dict[str, Any]:
-        data = await self._post({"command": "get_device_status_request"})
+    async def get_status(self, timeout: int = REQUEST_TIMEOUT) -> dict[str, Any]:
+        data = await self._post({"command": "get_device_status_request"}, timeout=timeout)
         if data.get("device_id"):
             self.device_id = data["device_id"]
         return data

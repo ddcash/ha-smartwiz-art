@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from . import converter
 from .api import (
     SmartWizArtClient,
+    SmartWizArtConnectionError,
     SmartWizArtError,
     ascii_caption,
 )
@@ -49,6 +50,13 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 
 
+WAKE_PROBE_SECONDS = 15  # the battery wake window is only ~100 s
+
+
+class FrameAsleep(HomeAssistantError):
+    """The frame did not answer (battery frames sleep between check-ins)."""
+
+
 class FrameManager:
     """Owns everything that is not raw device status."""
 
@@ -77,6 +85,8 @@ class FrameManager:
         self.album_id: str | None = None
         self.order: str = ORDER_SHUFFLE
         self._next_lock = asyncio.Lock()
+        self._unsub_wake: Callable[[], None] | None = None
+        self._wake_busy = False
         self.fit: str = FIT_COVER
         self.slideshow: bool = False
         self.interval_minutes: int = DEFAULT_SLIDESHOW_MINUTES
@@ -154,7 +164,49 @@ class FrameManager:
                 self.slideshow = False
         self._reschedule()
 
+    # ---------------------------------------------------------- wake watcher
+
+    @property
+    def waiting_for_wake(self) -> bool:
+        return self._unsub_wake is not None
+
+    def _start_wake_watch(self) -> None:
+        """Retry the next photo as soon as a sleeping frame answers again."""
+        if self._unsub_wake or not (self.immich and self.album_id):
+            return
+        _LOGGER.info("Frame asleep: will update it as soon as it wakes")
+
+        async def _probe(_now: datetime) -> None:
+            if self._wake_busy:
+                return
+            self._wake_busy = True
+            try:
+                await self.client.get_status(timeout=6)  # short: asleep = no answer
+            except SmartWizArtError:
+                return
+            finally:
+                self._wake_busy = False
+            self._stop_wake_watch()
+            try:
+                await self.async_next_photo()
+            except HomeAssistantError as err:
+                _LOGGER.warning("Update after wake failed: %s", err)
+            if self.coordinator:
+                await self.coordinator.async_request_refresh()
+
+        self._unsub_wake = async_track_time_interval(
+            self.hass, _probe, timedelta(seconds=WAKE_PROBE_SECONDS)
+        )
+        self._notify()
+
+    def _stop_wake_watch(self) -> None:
+        if self._unsub_wake:
+            self._unsub_wake()
+            self._unsub_wake = None
+            self._notify()
+
     async def async_stop(self) -> None:
+        self._stop_wake_watch()
         self._cancel_timer()
         if self._unsub_refresh:
             self._unsub_refresh()
@@ -267,6 +319,12 @@ class FrameManager:
                     user_comment=comment or source,
                     event_type=event_type,
                 )
+            except SmartWizArtConnectionError as err:
+                self.last_error = f"Frame not reachable (asleep?): {err}"
+                raise FrameAsleep(
+                    "The frame did not answer - it is probably asleep on battery. "
+                    "Short-press its button to wake it."
+                ) from err
             except SmartWizArtError as err:
                 self.last_error = str(err)
                 raise HomeAssistantError(f"Frame error: {err}") from err
@@ -351,6 +409,13 @@ class FrameManager:
                 raise HomeAssistantError("The selected Immich album has no photos")
             if not self._queue:
                 self._build_queue()
+        try:
+            await self._async_next_photo_locked()
+        except FrameAsleep:
+            self._start_wake_watch()
+            raise
+
+    async def _async_next_photo_locked(self) -> None:
         async with self._next_lock:  # rapid double-presses must not race to one photo
             # drop photos that left the album, and never repeat the one on screen
             self._queue = [i for i in self._queue if i in self.assets]
@@ -384,6 +449,8 @@ class FrameManager:
     # ----------------------------------------------------------- slideshow
 
     async def async_set_slideshow(self, on: bool) -> None:
+        if not on:
+            self._stop_wake_watch()
         if on and not (self.immich and self.album_id):
             raise HomeAssistantError("Select an Immich album before enabling the slideshow")
         self.slideshow = on
@@ -418,6 +485,8 @@ class FrameManager:
         self._notify()
         try:
             await self.async_next_photo()
+        except FrameAsleep:
+            self._start_wake_watch()  # deliver the moment it wakes up
         except HomeAssistantError as err:
-            # Frame asleep / Immich down: skip this cycle, try again next time.
+            # Immich down etc.: skip this cycle, try again next time.
             _LOGGER.warning("Slideshow update skipped: %s", err)

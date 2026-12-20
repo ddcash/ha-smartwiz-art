@@ -63,6 +63,17 @@ exported files afterwards: anyone holding the private key can control the frame.
 * After `ble_disconnect_wifi` the frame is off the network: only Bluetooth (or a factory reset) brings it back.
 * To use the Bluetooth services on an existing frame, add its address in *Configure* (or pass `address:` per call).
 
+## Battery frames and sleep
+
+Sleep is controlled by the frame's own firmware, not by Home Assistant: on battery it deep-sleeps and wakes about once an
+hour for ~100 s (a short press of its button wakes it too). The integration never keeps it awake - it only sends
+requests, and a sleeping frame simply doesn't answer.
+
+* If a slideshow change or **Next photo** hits a sleeping frame, the integration queues it and probes the frame every
+  15 s (short timeout), delivering the photo as soon as the frame answers - e.g. at its hourly check-in or when you press its button.
+* Status polling uses a short timeout; sensors become unavailable while the frame is asleep, which is normal.
+* The frame can't be woken remotely over Wi-Fi. For reliable use, keep it on USB power.
+
 ## Matter
 
 A frame commissioned with Matter is simply a Wi-Fi device, so choose **The frame is already set up with Matter** when
