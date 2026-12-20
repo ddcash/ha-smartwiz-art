@@ -13,7 +13,15 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .const import FIT_CONTAIN, FIT_COVER, FIT_STRETCH, PanelSpec
+from .const import (
+    FIT_CONTAIN,
+    FIT_COVER,
+    FIT_STRETCH,
+    MOUNT_LANDSCAPE,
+    MOUNT_PORTRAIT_CCW,
+    MOUNT_PORTRAIT_CW,
+    PanelSpec,
+)
 from .stucki_dither import (
     apply_gamma,
     boost_saturation,
@@ -35,8 +43,14 @@ def fit_image(
     panel: PanelSpec,
     fit: str = FIT_COVER,
     rotate: int = 0,
+    mount: str = MOUNT_LANDSCAPE,
 ) -> Image.Image:
-    """Normalise ``img`` to exactly panel.width x panel.height RGB."""
+    """Normalise ``img`` to exactly panel.width x panel.height RGB.
+
+    ``mount`` says how the frame hangs. For portrait mounts the photo is laid out
+    on a portrait canvas and that canvas is rotated onto the landscape raster, so
+    every photo - portrait or landscape - appears upright.
+    """
     img = ImageOps.exif_transpose(img)
     if img.mode in ("RGBA", "LA", "P"):
         img = img.convert("RGBA")
@@ -48,20 +62,21 @@ def fit_image(
         # PIL rotates counter-clockwise; the option is clockwise degrees.
         img = img.rotate(-rotate, expand=True)
 
-    w, h = img.size
-    if panel.rotate_portrait and h > w and fit != FIT_STRETCH:
-        # The 10" vendor script lays portrait photos on their side.
-        img = img.transpose(Image.ROTATE_270)
-
-    size = (panel.width, panel.height)
+    portrait = mount in (MOUNT_PORTRAIT_CW, MOUNT_PORTRAIT_CCW)
+    size = (panel.height, panel.width) if portrait else (panel.width, panel.height)
     if fit == FIT_STRETCH:
-        return img.resize(size, Image.LANCZOS)
-    if fit == FIT_CONTAIN:
-        out = ImageOps.contain(img, size, Image.LANCZOS)
-        canvas = Image.new("RGB", size, (255, 255, 255))
-        canvas.paste(out, ((size[0] - out.width) // 2, (size[1] - out.height) // 2))
-        return canvas
-    return ImageOps.fit(img, size, Image.LANCZOS, centering=(0.5, 0.45))
+        out = img.resize(size, Image.LANCZOS)
+    elif fit == FIT_CONTAIN:
+        inner = ImageOps.contain(img, size, Image.LANCZOS)
+        out = Image.new("RGB", size, (255, 255, 255))
+        out.paste(inner, ((size[0] - inner.width) // 2, (size[1] - inner.height) // 2))
+    else:
+        out = ImageOps.fit(img, size, Image.LANCZOS, centering=(0.5, 0.45))
+    if mount == MOUNT_PORTRAIT_CW:
+        out = out.transpose(Image.ROTATE_270)  # stored image = photo turned 90 deg clockwise
+    elif mount == MOUNT_PORTRAIT_CCW:
+        out = out.transpose(Image.ROTATE_90)
+    return out
 
 
 def quantize(img: Image.Image, panel: PanelSpec, flat: bool | None = None) -> list[int]:
@@ -115,18 +130,23 @@ def convert_bytes(
     panel: PanelSpec,
     fit: str = FIT_COVER,
     rotate: int = 0,
+    mount: str = MOUNT_LANDSCAPE,
 ) -> ConvertedImage:
     """Full pipeline: decode -> fit -> dither -> ``.s6`` + preview PNG."""
     with Image.open(io.BytesIO(data)) as src:
         # Judge flatness before resampling (matches the vendor scripts).
         probe = src.convert("RGB")
         flat = is_flat_color_image(probe)
-        img = fit_image(src, panel, fit=fit, rotate=rotate)
+        img = fit_image(src, panel, fit=fit, rotate=rotate, mount=mount)
     indices = quantize(img, panel, flat=flat)
-    return ConvertedImage(
-        s6=indices_to_s6(indices, panel),
-        preview_png=render_preview(indices, panel),
-    )
+    preview = render_preview(indices, panel)
+    if mount != MOUNT_LANDSCAPE:  # show the preview the way the frame hangs
+        with Image.open(io.BytesIO(preview)) as p:
+            p = p.transpose(Image.ROTATE_90 if mount == MOUNT_PORTRAIT_CW else Image.ROTATE_270)
+            buf = io.BytesIO()
+            p.save(buf, format="PNG")
+            preview = buf.getvalue()
+    return ConvertedImage(s6=indices_to_s6(indices, panel), preview_png=preview)
 
 
 def render_text_card(

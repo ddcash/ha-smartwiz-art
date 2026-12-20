@@ -177,6 +177,18 @@ def _ble_address(hass: HomeAssistant, call: ServiceCall) -> str:
     )
 
 
+def _canvas(manager):
+    """Panel with swapped sides when the frame hangs in portrait (for text cards)."""
+    from dataclasses import replace
+
+    from .const import MOUNT_LANDSCAPE
+
+    p = manager.panel
+    if manager.mount == MOUNT_LANDSCAPE:
+        return p
+    return replace(p, width=p.height, height=p.width)
+
+
 def _managers(hass: HomeAssistant, call: ServiceCall) -> list[FrameManager]:
     """Resolve the frames a call targets (all frames if just one exists)."""
     entry_ids: set[str] = set()
@@ -300,7 +312,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             dark = call.data["dark"]
             png = await hass.async_add_executor_job(
                 lambda m=m: converter.render_text_card(
-                    m.panel,
+                    _canvas(m),
                     call.data.get("title"),
                     call.data["message"],
                     background=(0, 0, 0) if dark else (255, 255, 255),

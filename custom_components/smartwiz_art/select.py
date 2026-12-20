@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import SmartWizArtConfigEntry
-from .const import FIT_MODES, ORDER_MODES
+from .const import FIT_MODES, MOUNT_MODES, ORDER_MODES
 from .entity import FrameManagerEntity
 
 
@@ -18,7 +18,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     data = entry.runtime_data
-    entities: list[SelectEntity] = [FitSelect(data.coordinator, data.manager)]
+    entities: list[SelectEntity] = [
+        FitSelect(data.coordinator, data.manager),
+        MountSelect(data.coordinator, data.manager),
+    ]
     if data.manager.immich:
         entities += [
             AlbumSelect(data.coordinator, data.manager),
@@ -75,3 +78,21 @@ class FitSelect(FrameManagerEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         await self.manager.async_set_fit(option)
+
+
+class MountSelect(FrameManagerEntity, SelectEntity):
+    """How the frame hangs; every photo is rotated so it appears upright."""
+
+    _attr_translation_key = "mount"
+    _attr_options = MOUNT_MODES
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator, manager) -> None:
+        super().__init__(coordinator, manager, "mount")
+
+    @property
+    def current_option(self) -> str:
+        return self.manager.mount
+
+    async def async_select_option(self, option: str) -> None:
+        await self.manager.async_set_mount(option)

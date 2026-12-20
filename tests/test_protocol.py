@@ -108,11 +108,47 @@ def test_fit_modes(fit):
         assert img.getpixel((5, 5)) == (255, 255, 255)  # letterbox bar
 
 
-def test_convert_10_portrait_rotates():
+def _red_over_blue(size):
+    img = Image.new("RGB", size, (0, 0, 255))
+    img.paste((255, 0, 0), (0, 0, size[0], size[1] // 2))
+    return img
+
+
+def _is_red(px):
+    return px[0] > 200 and px[2] < 60
+
+
+def test_landscape_mount_never_rotates_photos():
     panel = const.PANELS[const.PANEL_10]
-    portrait = Image.new("RGB", (300, 600), (10, 200, 30))
-    img = converter.fit_image(portrait, panel)
-    assert img.size == (1600, 1200)
+    for src in (_red_over_blue((300, 600)), _red_over_blue((600, 300))):
+        img = converter.fit_image(src, panel)  # default: landscape
+        assert img.size == (1600, 1200)
+        assert _is_red(img.getpixel((800, 100)))  # top stays top
+        assert not _is_red(img.getpixel((800, 1100)))
+
+
+@pytest.mark.parametrize(
+    "mount,red_x",
+    [(const.MOUNT_PORTRAIT_CW, 1500), (const.MOUNT_PORTRAIT_CCW, 100)],
+)
+@pytest.mark.parametrize("src_size", [(300, 600), (600, 300)])
+def test_portrait_mount_rotates_every_photo(mount, red_x, src_size):
+    panel = const.PANELS[const.PANEL_10]
+    img = converter.fit_image(_red_over_blue(src_size), panel, mount=mount)
+    assert img.size == (1600, 1200)  # still the panel's raster
+    assert _is_red(img.getpixel((red_x, 600)))  # photo top ends up at the rotated edge
+    assert not _is_red(img.getpixel((1600 - red_x, 600)))
+
+
+def test_portrait_preview_is_upright():
+    buf = io.BytesIO()
+    _red_over_blue((300, 600)).save(buf, format="JPEG")
+    out = converter.convert_bytes(
+        buf.getvalue(), const.PANELS[const.PANEL_10], mount=const.MOUNT_PORTRAIT_CW
+    )
+    prev = Image.open(io.BytesIO(out.preview_png))
+    assert prev.size == (1200, 1600)
+    assert prev.getpixel((600, 100))[0] > 180  # red-ish on top, as the photo
 
 
 def test_text_card():

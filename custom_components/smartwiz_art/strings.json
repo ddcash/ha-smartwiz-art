@@ -205,6 +205,14 @@
           "contain": "Fit (letterbox)",
           "stretch": "Stretch"
         }
+      },
+      "mount": {
+        "name": "Frame mounting",
+        "state": {
+          "landscape": "Landscape",
+          "portrait_cw": "Portrait (rotate 90° clockwise)",
+          "portrait_ccw": "Portrait (rotate 90° counter-clockwise)"
+        }
       }
     },
     "image": {

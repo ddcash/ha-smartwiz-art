@@ -31,6 +31,8 @@ from .const import (
     DOMAIN,
     FIT_COVER,
     FIT_MODES,
+    MOUNT_LANDSCAPE,
+    MOUNT_MODES,
     MIN_SLIDESHOW_MINUTES,
     ORDER_MODES,
     ORDER_NEWEST,
@@ -88,6 +90,7 @@ class FrameManager:
         self._unsub_wake: Callable[[], None] | None = None
         self._wake_busy = False
         self.fit: str = FIT_COVER
+        self.mount: str = MOUNT_LANDSCAPE
         self.slideshow: bool = False
         self.interval_minutes: int = DEFAULT_SLIDESHOW_MINUTES
         self._queue: list[str] = []
@@ -135,6 +138,7 @@ class FrameManager:
             "album_id": self.album_id,
             "order": self.order,
             "fit": self.fit,
+            "mount": self.mount,
             "slideshow": self.slideshow,
             "interval": self.interval_minutes,
             "queue": self._queue,
@@ -150,6 +154,8 @@ class FrameManager:
             self.order = data["order"]
         if data.get("fit") in FIT_MODES:
             self.fit = data["fit"]
+        if data.get("mount") in MOUNT_MODES:
+            self.mount = data["mount"]
         self.interval_minutes = max(
             MIN_SLIDESHOW_MINUTES, int(data.get("interval", DEFAULT_SLIDESHOW_MINUTES))
         )
@@ -309,6 +315,7 @@ class FrameManager:
                     self.panel,
                     fit or self.fit,
                     self._rotate,
+                    self.mount,
                 )
                 await self.client.show_s6(
                     result.s6,
@@ -438,6 +445,11 @@ class FrameManager:
     async def async_set_order(self, order: str) -> None:
         self.order = order
         self._queue = []
+        self._save()
+        self._notify()
+
+    async def async_set_mount(self, mount: str) -> None:
+        self.mount = mount
         self._save()
         self._notify()
 

@@ -39,6 +39,13 @@ FIT_CONTAIN = "contain"
 FIT_STRETCH = "stretch"
 FIT_MODES = [FIT_COVER, FIT_CONTAIN, FIT_STRETCH]
 
+# How the frame hangs. Portrait modes lay every photo out on a portrait canvas and
+# rotate that canvas onto the panel's landscape raster (so nothing ends up sideways).
+MOUNT_LANDSCAPE = "landscape"
+MOUNT_PORTRAIT_CW = "portrait_cw"
+MOUNT_PORTRAIT_CCW = "portrait_ccw"
+MOUNT_MODES = [MOUNT_LANDSCAPE, MOUNT_PORTRAIT_CW, MOUNT_PORTRAIT_CCW]
+
 ORDER_SHUFFLE = "shuffle"
 ORDER_NEWEST = "newest_first"
 ORDER_OLDEST = "oldest_first"
@@ -82,7 +89,6 @@ class PanelSpec:
     black_point_percentile: float = 0.5
     black_point_fade_to: int = 150
     saturation_boost: float = 1.5
-    rotate_portrait: bool = False  # 10" vendor script rotates portrait sources
 
 
 PANELS: dict[str, PanelSpec] = {
@@ -123,6 +129,5 @@ PANELS: dict[str, PanelSpec] = {
         palette_code=(0, 1, 2, 3, 4, 5, 6, 7, 8),
         diffusion_strength=0.75,
         min_single_dist_for_blend=None,  # use stucki_dither default
-        rotate_portrait=True,
     ),
 }

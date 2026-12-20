@@ -63,6 +63,18 @@ exported files afterwards: anyone holding the private key can control the frame.
 * After `ble_disconnect_wifi` the frame is off the network: only Bluetooth (or a factory reset) brings it back.
 * To use the Bluetooth services on an existing frame, add its address in *Configure* (or pass `address:` per call).
 
+## Frame mounting / orientation
+
+Set **Frame mounting** (device page → Configuration) to how your frame hangs:
+
+* **Landscape** (default): photos are never rotated; portrait photos are cropped (*Fill*) or letterboxed (*Fit*).
+* **Portrait (rotate 90° clockwise / counter-clockwise)**: every photo, portrait or landscape, is laid out upright on a
+  portrait canvas and rotated onto the panel, so nothing ends up sideways. If photos look upside-down, pick the other direction.
+
+The preview image and text cards follow the same setting. (The old behaviour only rotated portrait photos on the 10"
+model, which left landscape photos sideways on a portrait-hung frame.) The *Rotate images* option still adds an
+extra fixed rotation if you need it.
+
 ## Battery frames and sleep
 
 Sleep is controlled by the frame's own firmware, not by Home Assistant: on battery it deep-sleeps and wakes about once an
