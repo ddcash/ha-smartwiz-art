@@ -27,6 +27,7 @@ class FakeFrame:
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.app_pub = None
         self.received_images: list[dict] = []
+        self.upload_event_types: list = []
         self.displayed: list[dict] = []
 
     async def handle(self, request: web.Request) -> web.Response:
@@ -62,6 +63,7 @@ class FakeFrame:
                 battery_status={"charge": True, "voltage": 4100, "level": 90},
             )
         elif cmd == "image_upload_request":
+            self.upload_event_types.append(payload.get("display_event_type"))
             raw = base64.b64decode(payload["contents"])
             assert raw[:4] == b"S6SA"
             (image_id,) = struct.unpack("<I", raw[4:8])

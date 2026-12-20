@@ -147,29 +147,24 @@ set_device_config:
           mode: box
     matter_on_event:
       name: Matter On event
-      description: Vendor-defined value for the Matter On/Off "on" event (passed through as given; see README).
+      description: Change the display when a Matter light "On" is received.
       selector:
-        text:
+        boolean:
     matter_off_event:
       name: Matter Off event
-      description: Vendor-defined value for the Matter On/Off "off" event.
+      description: Change the display when a Matter light "Off" is received.
       selector:
-        text:
-    matter_operation_mode:
-      name: Matter operation mode
-      description: Vendor-defined Matter On/Off operation mode.
-      selector:
-        text:
+        boolean:
     matter_on_action:
       name: Matter On action
-      description: Vendor-defined action the frame runs when Matter says On.
       selector:
-        text:
+        select:
+          options: [display-image, display-message]
     matter_off_action:
       name: Matter Off action
-      description: Vendor-defined action the frame runs when Matter says Off.
       selector:
-        text:
+        select:
+          options: [display-image, display-message]
 
 ble_get_info:
   name: Bluetooth - get frame info
@@ -272,5 +267,31 @@ export_keys:
       name: Folder
       description: Folder under the config directory (a sub-folder per frame is created).
       default: smartwiz_art_keys
+      selector:
+        text:
+
+set_matter_image:
+  name: Set Matter On/Off image
+  description: Upload the picture the frame shows on Matter On / Off (or the message variants). The screen does not change now.
+  target:
+    device:
+      integration: smartwiz_art
+  fields:
+    event:
+      name: Event
+      required: true
+      selector:
+        select:
+          options: [on, off, message_on, message_off]
+    url:
+      name: URL
+      selector:
+        text:
+    path:
+      name: File path
+      selector:
+        text:
+    media_content_id:
+      name: Media
       selector:
         text:

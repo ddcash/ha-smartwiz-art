@@ -339,3 +339,19 @@ async def test_export_keys_writes_der_files(hass, servers, tmp_path):
     with open(paths["frame_public_key"], "rb") as fh:
         assert fh.read() == base64.b64decode(entry.data["epd_public_key"])
     assert os.path.basename(paths["private_key"]) == "app_private.der"
+
+
+async def test_matter_image_upload_does_not_change_screen(hass, servers):
+    frame, immich = servers
+    await _setup(hass, frame, immich)
+    shown = len(frame.displayed)
+    await hass.services.async_call(
+        DOMAIN, "set_matter_image",
+        {"event": "message_off", "url": f"http://{immich.host}/img.jpg"}, blocking=True,
+    )
+    assert frame.upload_event_types[-1] == "matter_onoff_msg_off"
+    assert len(frame.displayed) == shown  # stored only, no display_request
+    await hass.services.async_call(
+        DOMAIN, "set_device_config",
+        {"matter_on_event": True, "matter_on_action": "display-image"}, blocking=True,
+    )

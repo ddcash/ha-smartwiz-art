@@ -70,12 +70,15 @@ adding the integration: HA looks for the Matter device, tries to resolve the fra
 normal HTTP API. Everything (image upload, Immich albums/slideshow, choosing the displayed image, device settings)
 works through that connection.
 
-Matter itself can only carry an **On/Off switch** on this frame - there is no Matter cluster for images - so the
-Immich/display features cannot run over Matter alone. The On/Off behaviour (what the frame does when it receives
-Matter On/Off) is configurable with `smartwiz_art.set_device_config` (`matter_on_event`, `matter_off_event`,
-`matter_operation_mode`, `matter_on_action`, `matter_off_action`). The vendor does not document the accepted values, so
-they are passed through unchanged; I haven't verified them on hardware.
-Registering over HTTP may sign the frame out of the phone app; whether it affects the Matter fabric is untested.
+Matter itself only carries an **On/Off light** on this frame - there is no Matter way to send images - so Immich and
+image selection run over the network API. Per the vendor API guide, Matter On/Off can change the screen:
+
+* `smartwiz_art.set_device_config`: `matter_on_event` / `matter_off_event` (react to On / Off) and
+  `matter_on_action` / `matter_off_action` (`display-image` or `display-message`).
+* `smartwiz_art.set_matter_image`: upload the picture the frame shows for `on`, `off`, `message_on` or `message_off`
+  (stored on the frame; the screen doesn't change at upload time).
+
+Not verified on hardware: whether registering for the network API affects the Matter pairing.
 
 ## Entities (per frame)
 

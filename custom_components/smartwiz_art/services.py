@@ -76,6 +76,22 @@ DISPLAY_IMAGE_SCHEMA = vol.All(
     ),
     _ONE_SOURCE,
 )
+MATTER_EVENTS = {
+    "on": "matter_onoff_on",
+    "off": "matter_onoff_off",
+    "message_on": "matter_onoff_msg_on",
+    "message_off": "matter_onoff_msg_off",
+}
+MATTER_IMAGE_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_TARGET, **_SOURCE, **_FIT,
+            vol.Required("event"): vol.In(list(MATTER_EVENTS)),
+        },
+        extra=vol.ALLOW_EXTRA,
+    ),
+    _ONE_SOURCE,
+)
 DISPLAY_CAMERA_SCHEMA = vol.Schema(
     {
         **_TARGET,
@@ -122,12 +138,11 @@ DEVICE_CONFIG_SCHEMA = vol.Schema(
         vol.Optional("utc_offset_min"): vol.All(
             vol.Coerce(int), vol.Range(min=-720, max=840)
         ),
-        # Matter On/Off switch behaviour (vendor-defined values, passed through as given)
-        vol.Optional("matter_on_event"): vol.Any(bool, int, cv.string),
-        vol.Optional("matter_off_event"): vol.Any(bool, int, cv.string),
-        vol.Optional("matter_operation_mode"): vol.Any(bool, int, cv.string),
-        vol.Optional("matter_on_action"): vol.Any(bool, int, cv.string),
-        vol.Optional("matter_off_action"): vol.Any(bool, int, cv.string),
+        # Matter On/Off switch behaviour (values per the vendor API guide)
+        vol.Optional("matter_on_event"): cv.boolean,
+        vol.Optional("matter_off_event"): cv.boolean,
+        vol.Optional("matter_on_action"): vol.In(["display-image", "display-message"]),
+        vol.Optional("matter_off_action"): vol.In(["display-image", "display-message"]),
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -254,6 +269,18 @@ def async_register_services(hass: HomeAssistant) -> None:
                 fit=call.data.get("fit"),
             )
 
+    async def set_matter_image(call: ServiceCall) -> None:
+        """Store the picture the frame shows when Matter turns it On / Off."""
+        data, label = await _load_source(hass, call.data)
+        for m in _managers(hass, call):
+            await m.async_display_bytes(
+                data,
+                source="matter",
+                comment=label,
+                fit=call.data.get("fit"),
+                event_type=MATTER_EVENTS[call.data["event"]],
+            )
+
     async def display_camera(call: ServiceCall) -> None:
         data, label = await _load_source(
             hass, {"camera_entity_id": call.data["camera_entity_id"]}
@@ -361,7 +388,6 @@ def async_register_services(hass: HomeAssistant) -> None:
         for short, wire in (
             ("matter_on_event", "enable_matter_onoff_on_event"),
             ("matter_off_event", "enable_matter_onoff_off_event"),
-            ("matter_operation_mode", "enable_matter_onoff_operation_mode"),
             ("matter_on_action", "enable_matter_onoff_on_action"),
             ("matter_off_action", "enable_matter_onoff_off_action"),
         ):
@@ -408,6 +434,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     for name, handler, schema in (
         (SERVICE_DISPLAY_IMAGE, display_image, DISPLAY_IMAGE_SCHEMA),
+        ("set_matter_image", set_matter_image, MATTER_IMAGE_SCHEMA),
         (SERVICE_DISPLAY_CAMERA, display_camera, DISPLAY_CAMERA_SCHEMA),
         (SERVICE_DISPLAY_TEXT, display_text, DISPLAY_TEXT_SCHEMA),
         (SERVICE_DISPLAY_IMMICH_ASSET, display_immich_asset, IMMICH_ASSET_SCHEMA),

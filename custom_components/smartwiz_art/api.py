@@ -232,8 +232,13 @@ class SmartWizArtClient:
         user_name: str = "home-assistant",
         user_comment: str = "",
         orientation: int = 0,
+        event_type: str = "manual",
     ) -> None:
-        """Encrypt, upload and display a converted image."""
+        """Encrypt, upload and (for ``manual``) display a converted image.
+
+        Other ``event_type`` values (matter_onoff_on/off/msg_on/msg_off) only
+        store the image on the frame for its Matter On/Off feature.
+        """
         if not (self.epd_public_key_der and self.device_id):
             raise SmartWizArtError("Frame is not registered")
 
@@ -251,7 +256,7 @@ class SmartWizArtClient:
         contents = base64.b64encode(encrypted).decode()
         upload = {
             "command": "image_upload_request",
-            "display_event_type": "manual",
+            "display_event_type": event_type,
             "contents": contents,
         }
         try:
@@ -259,8 +264,13 @@ class SmartWizArtClient:
         except SmartWizArtResponseError:
             # The vendor example scripts omit display_event_type; fall back to
             # that exact shape in case this firmware rejects the extra field.
+            if event_type != "manual":
+                raise
             upload.pop("display_event_type")
             data = await self._post(upload, timeout=UPLOAD_TIMEOUT)
+
+        if event_type != "manual":
+            return
 
         await self._post(
             {

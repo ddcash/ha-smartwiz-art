@@ -244,6 +244,7 @@ class FrameManager:
         comment: str = "",
         fit: str | None = None,
         asset: dict[str, Any] | None = None,
+        event_type: str = "manual",
     ) -> None:
         """Convert, upload and show an image. Serialised: one at a time."""
         async with self._lock:
@@ -264,6 +265,7 @@ class FrameManager:
                     caption=ascii_caption(caption),
                     user_name=self._user_name,
                     user_comment=comment or source,
+                    event_type=event_type,
                 )
             except SmartWizArtError as err:
                 self.last_error = str(err)
@@ -278,6 +280,9 @@ class FrameManager:
                 self._notify()
 
             self.last_error = None
+            if event_type != "manual":  # stored for Matter; screen unchanged
+                self._notify()
+                return
             self.last_source = source
             self.current_asset = asset
             self.preview_png = result.preview_png
