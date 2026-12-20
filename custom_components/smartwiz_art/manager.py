@@ -91,6 +91,10 @@ class FrameManager:
         self._wake_busy = False
         self.fit: str = FIT_COVER
         self.mount: str = MOUNT_LANDSCAPE
+        self.auto_reload: bool = True
+        self._last_image: dict[str, Any] | None = None  # for re-rendering
+        self._saved_asset_id: str | None = None
+        self._wake_action = "next"
         self.slideshow: bool = False
         self.interval_minutes: int = DEFAULT_SLIDESHOW_MINUTES
         self._queue: list[str] = []
@@ -139,6 +143,8 @@ class FrameManager:
             "order": self.order,
             "fit": self.fit,
             "mount": self.mount,
+            "auto_reload": self.auto_reload,
+            "current_asset_id": (self.current_asset or {}).get("id") or self._saved_asset_id,
             "slideshow": self.slideshow,
             "interval": self.interval_minutes,
             "queue": self._queue,
@@ -156,6 +162,8 @@ class FrameManager:
             self.fit = data["fit"]
         if data.get("mount") in MOUNT_MODES:
             self.mount = data["mount"]
+        self.auto_reload = bool(data.get("auto_reload", True))
+        self._saved_asset_id = data.get("current_asset_id")
         self.interval_minutes = max(
             MIN_SLIDESHOW_MINUTES, int(data.get("interval", DEFAULT_SLIDESHOW_MINUTES))
         )
@@ -176,10 +184,15 @@ class FrameManager:
     def waiting_for_wake(self) -> bool:
         return self._unsub_wake is not None
 
-    def _start_wake_watch(self) -> None:
-        """Retry the next photo as soon as a sleeping frame answers again."""
-        if self._unsub_wake or not (self.immich and self.album_id):
+    def _start_wake_watch(self, action: str = "next") -> None:
+        """Retry (next photo / reload) as soon as a sleeping frame answers again."""
+        if action == "next" and not (self.immich and self.album_id):
             return
+        if self._unsub_wake:
+            if action == "next":  # a new photo supersedes a pending reload
+                self._wake_action = "next"
+            return
+        self._wake_action = action
         _LOGGER.info("Frame asleep: will update it as soon as it wakes")
 
         async def _probe(_now: datetime) -> None:
@@ -194,7 +207,10 @@ class FrameManager:
                 self._wake_busy = False
             self._stop_wake_watch()
             try:
-                await self.async_next_photo()
+                if self._wake_action == "reload":
+                    await self.async_reload_current()
+                else:
+                    await self.async_next_photo()
             except HomeAssistantError as err:
                 _LOGGER.warning("Update after wake failed: %s", err)
             if self.coordinator:
@@ -350,6 +366,10 @@ class FrameManager:
                 return
             self.last_source = source
             self.current_asset = asset
+            self._last_image = {
+                "data": data, "source": source, "caption": caption,
+                "comment": comment, "asset": asset,
+            }
             self.preview_png = result.preview_png
             self.preview_updated = dt_util.utcnow()
             self._notify()
@@ -452,11 +472,56 @@ class FrameManager:
         self.mount = mount
         self._save()
         self._notify()
+        self._maybe_reload()
+
+    async def async_set_auto_reload(self, on: bool) -> None:
+        self.auto_reload = on
+        self._save()
+        self._notify()
+
+    def _can_reload(self) -> bool:
+        return bool(
+            self._last_image
+            or (self.immich and ((self.current_asset or {}).get("id") or self._saved_asset_id))
+        )
+
+    def _maybe_reload(self) -> None:
+        """Re-render what is showing after a layout setting changed."""
+        if self.auto_reload and self._can_reload():
+            self.hass.async_create_task(self._reload_quietly())
+
+    async def _reload_quietly(self) -> None:
+        try:
+            await self.async_reload_current()
+        except FrameAsleep:
+            pass  # wake watcher already queued the reload
+        except HomeAssistantError as err:
+            _LOGGER.warning("Could not re-render the current image: %s", err)
+
+    async def async_reload_current(self) -> None:
+        """Re-convert and re-send the image on screen with the current fit/mounting."""
+        try:
+            if self._last_image:
+                li = self._last_image
+                await self.async_display_bytes(
+                    li["data"], source=li["source"], caption=li["caption"],
+                    comment=li["comment"], asset=li["asset"],
+                )
+            elif self.immich and (
+                aid := (self.current_asset or {}).get("id") or self._saved_asset_id
+            ):
+                await self.async_display_asset(aid, source="immich-reload")
+            else:
+                raise HomeAssistantError("Nothing to reload yet - show an image first")
+        except FrameAsleep:
+            self._start_wake_watch("reload")
+            raise
 
     async def async_set_fit(self, fit: str) -> None:
         self.fit = fit
         self._save()
         self._notify()
+        self._maybe_reload()
 
     # ----------------------------------------------------------- slideshow
 

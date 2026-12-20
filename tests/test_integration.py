@@ -400,3 +400,56 @@ async def test_asleep_frame_gets_photo_when_it_wakes(hass, servers):
         await asyncio.sleep(0.1)
     assert len(frame.displayed) == 1
     assert not manager.waiting_for_wake
+
+
+async def test_changing_fit_or_mount_reloads_current_image(hass, servers):
+    frame, immich = servers
+    await _setup(hass, frame, immich)
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.art_frame_immich_album", "option": "Holiday"}, blocking=True,
+    )
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.art_frame_next_photo"}, blocking=True
+    )
+    first = frame.displayed[-1]["user_comment"]
+
+    async def settle(n):
+        for _ in range(60):
+            await hass.async_block_till_done()
+            if len(frame.displayed) >= n:
+                return
+            await asyncio.sleep(0.1)
+
+    # fit change -> same photo re-sent
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.art_frame_fit_mode", "option": "contain"}, blocking=True,
+    )
+    await settle(2)
+    assert len(frame.displayed) == 2 and frame.displayed[-1]["user_comment"] == first
+
+    # mounting change -> re-sent again
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.art_frame_frame_mounting", "option": "portrait_cw"}, blocking=True,
+    )
+    await settle(3)
+    assert len(frame.displayed) == 3
+
+    # auto reload off -> nothing sent; the button still reloads on demand
+    await hass.services.async_call(
+        "switch", "turn_off",
+        {"entity_id": "switch.art_frame_reload_image_on_fit_mounting_change"}, blocking=True,
+    )
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.art_frame_frame_mounting", "option": "landscape"}, blocking=True,
+    )
+    await asyncio.sleep(0.5)
+    await hass.async_block_till_done()
+    assert len(frame.displayed) == 3
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.art_frame_reload_image"}, blocking=True
+    )
+    assert len(frame.displayed) == 4 and frame.displayed[-1]["user_comment"] == first

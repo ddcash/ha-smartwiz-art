@@ -174,11 +174,17 @@
       },
       "refresh_album": {
         "name": "Refresh album"
+      },
+      "reload_image": {
+        "name": "Reload image"
       }
     },
     "switch": {
       "slideshow": {
         "name": "Album slideshow"
+      },
+      "auto_reload": {
+        "name": "Reload image on fit/mounting change"
       }
     },
     "number": {

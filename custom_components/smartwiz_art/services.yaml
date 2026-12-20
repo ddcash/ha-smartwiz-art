@@ -295,3 +295,10 @@ set_matter_image:
       name: Media
       selector:
         text:
+
+reload_image:
+  name: Reload current image
+  description: Re-render and re-send the image on screen using the current fit mode and frame mounting.
+  target:
+    device:
+      integration: smartwiz_art

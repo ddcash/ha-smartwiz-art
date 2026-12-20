@@ -398,6 +398,10 @@ def async_register_services(hass: HomeAssistant) -> None:
             }
         return results
 
+    async def reload_image(call: ServiceCall) -> None:
+        for m in _managers(hass, call):
+            await m.async_reload_current()
+
     async def set_device_config(call: ServiceCall) -> None:
         fields = {k: call.data[k] for k in ("device_name", "utc_offset_min") if k in call.data}
         for short, wire in (
@@ -450,6 +454,7 @@ def async_register_services(hass: HomeAssistant) -> None:
     for name, handler, schema in (
         (SERVICE_DISPLAY_IMAGE, display_image, DISPLAY_IMAGE_SCHEMA),
         ("set_matter_image", set_matter_image, MATTER_IMAGE_SCHEMA),
+        ("reload_image", reload_image, TARGET_ONLY_SCHEMA),
         (SERVICE_DISPLAY_CAMERA, display_camera, DISPLAY_CAMERA_SCHEMA),
         (SERVICE_DISPLAY_TEXT, display_text, DISPLAY_TEXT_SCHEMA),
         (SERVICE_DISPLAY_IMMICH_ASSET, display_immich_asset, IMMICH_ASSET_SCHEMA),

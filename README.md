@@ -71,7 +71,9 @@ Set **Frame mounting** (device page → Configuration) to how your frame hangs:
 * **Portrait (rotate 90° clockwise / counter-clockwise)**: every photo, portrait or landscape, is laid out upright on a
   portrait canvas and rotated onto the panel, so nothing ends up sideways. If photos look upside-down, pick the other direction.
 
-The preview image and text cards follow the same setting. (The old behaviour only rotated portrait photos on the 10"
+Changing **Frame mounting** or **Fit mode** re-renders the image on screen automatically (turn that off with the
+*Reload image on fit/mounting change* switch; the **Reload image** button / `reload_image` service does it on demand,
+and it waits for a sleeping frame to wake). The preview image and text cards follow the same setting. (The old behaviour only rotated portrait photos on the 10"
 model, which left landscape photos sideways on a portrait-hung frame.) The *Rotate images* option still adds an
 extra fixed rotation if you need it.
 
