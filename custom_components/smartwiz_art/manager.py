@@ -52,7 +52,7 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 
 
-WAKE_PROBE_SECONDS = 15  # the battery wake window is only ~100 s
+WAKE_PROBE_SECONDS = 30  # the battery wake window is only ~100 s
 
 
 class FrameAsleep(HomeAssistantError):
@@ -200,7 +200,7 @@ class FrameManager:
                 return
             self._wake_busy = True
             try:
-                await self.client.get_status(timeout=6)  # short: asleep = no answer
+                status = await self.client.get_status(timeout=6)  # asleep = no answer
             except SmartWizArtError:
                 return
             finally:
@@ -213,8 +213,8 @@ class FrameManager:
                     await self.async_next_photo()
             except HomeAssistantError as err:
                 _LOGGER.warning("Update after wake failed: %s", err)
-            if self.coordinator:
-                await self.coordinator.async_request_refresh()
+            if self.coordinator:  # reuse the answer, no extra request
+                self.coordinator.async_set_updated_data(status)
 
         self._unsub_wake = async_track_time_interval(
             self.hass, _probe, timedelta(seconds=WAKE_PROBE_SECONDS)
@@ -374,7 +374,7 @@ class FrameManager:
             self.preview_updated = dt_util.utcnow()
             self._notify()
 
-        if self.coordinator:
+        if self.coordinator and not self.coordinator.battery_saver:
             # Let the frame settle after an e-paper refresh, then re-poll it.
             if self._unsub_refresh:
                 self._unsub_refresh()

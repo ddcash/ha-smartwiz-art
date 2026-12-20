@@ -85,7 +85,7 @@ requests, and a sleeping frame simply doesn't answer.
 
 * If a slideshow change or **Next photo** hits a sleeping frame, the integration queues it and probes the frame every
   15 s (short timeout), delivering the photo as soon as the frame answers - e.g. at its hourly check-in or when you press its button.
-* Status polling uses a short timeout; sensors become unavailable while the frame is asleep, which is normal.
+* **Battery saver** (Options, on by default): the integration never contacts the frame in the background - no status polling, no post-upload re-poll, no startup request. Sensors show the last known value and refresh only when you press *Refresh status*, or when a pending Next photo / reload finds the frame awake. Turn it off only for a USB-powered frame to get regular status polling.
 * The frame can't be woken remotely over Wi-Fi. For reliable use, keep it on USB power.
 
 ## Matter

@@ -99,7 +99,8 @@
       "init": {
         "title": "SMARTWIZ+ art options",
         "data": {
-          "poll_interval": "Status poll interval",
+          "battery_saver": "Battery saver (never poll the frame; let it sleep)",
+          "poll_interval": "Status poll interval (ignored in battery saver)",
           "rotate": "Rotate images (clockwise degrees)",
           "user_name": "Name shown as the uploader",
           "immich_url": "Immich URL (blank to disable)",

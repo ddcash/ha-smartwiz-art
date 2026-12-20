@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import SmartWizArtClient, SmartWizArtError
-from .const import CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
+from .const import CONF_BATTERY_SAVER, CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,12 +24,17 @@ class SmartWizArtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, client: SmartWizArtClient
     ) -> None:
+        # Battery saver (default): never talk to the frame in the background.
+        # Any request keeps a sleeping frame awake and drains its battery.
+        self.battery_saver: bool = entry.options.get(CONF_BATTERY_SAVER, True)
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=DOMAIN,
-            update_interval=timedelta(
+            update_interval=None
+            if self.battery_saver
+            else timedelta(
                 seconds=entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
             ),
         )
@@ -39,5 +44,8 @@ class SmartWizArtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             return await self.client.get_status(timeout=12)
         except SmartWizArtError as err:
-            # Battery powered frames sleep; this is expected, not an error.
+            if self.battery_saver:
+                # Asleep is normal: keep the last known status, stay available.
+                _LOGGER.debug("Frame did not answer (asleep?): %s", err)
+                return self.data or {}
             raise UpdateFailed(str(err)) from err

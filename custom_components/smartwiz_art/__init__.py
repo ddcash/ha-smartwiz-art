@@ -85,7 +85,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartWizArtConfigEntry) 
     coordinator = SmartWizArtCoordinator(hass, entry, client)
     # A battery powered frame sleeps for long stretches, so don't block setup
     # (or fail it) just because the first poll found it asleep.
-    await coordinator.async_refresh()
+    if coordinator.battery_saver:
+        coordinator.async_set_updated_data({})  # no request: don't wake the frame
+    else:
+        await coordinator.async_refresh()
 
     manager = FrameManager(hass, entry, client, PANELS[entry.data[CONF_PANEL]], immich)
     manager.coordinator = coordinator

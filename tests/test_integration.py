@@ -77,6 +77,12 @@ async def test_full_flow_and_album_slideshow(hass, servers):
     album = hass.states.get("select.art_frame_immich_album")
     assert album is not None
     assert album.attributes["options"] == ["None", "Empty", "Holiday"]
+    # Battery saver is on by default: nothing polled the frame yet.
+    assert hass.states.get("sensor.art_frame_battery").state == "unknown"
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.art_frame_refresh_status"}, blocking=True
+    )
+    await hass.async_block_till_done()
     assert hass.states.get("sensor.art_frame_battery").state == "90"
     assert hass.states.get("binary_sensor.art_frame_charging").state == "on"
 
@@ -392,7 +398,7 @@ async def test_asleep_frame_gets_photo_when_it_wakes(hass, servers):
     assert len(frame.displayed) == 0
 
     asleep["v"] = False  # the frame wakes up and answers
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
     for _ in range(50):  # real sockets: give the HTTP round-trips a moment
         await hass.async_block_till_done()
         if frame.displayed:
@@ -400,6 +406,8 @@ async def test_asleep_frame_gets_photo_when_it_wakes(hass, servers):
         await asyncio.sleep(0.1)
     assert len(frame.displayed) == 1
     assert not manager.waiting_for_wake
+    # the wake probe's answer fed the sensors without another request
+    assert hass.states.get("sensor.art_frame_battery").state == "90"
 
 
 async def test_changing_fit_or_mount_reloads_current_image(hass, servers):

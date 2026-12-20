@@ -55,6 +55,7 @@ from .const import (
     CONF_IMMICH_URL,
     CONF_IMMICH_VERIFY_SSL,
     CONF_PANEL,
+    CONF_BATTERY_SAVER,
     CONF_POLL_INTERVAL,
     CONF_PRIVATE_KEY,
     CONF_ROTATE,
@@ -478,6 +479,7 @@ class SmartWizArtOptionsFlow(OptionsFlow):
             if not errors:
                 return self.async_create_entry(
                     data={
+                        CONF_BATTERY_SAVER: bool(user_input[CONF_BATTERY_SAVER]),
                         CONF_POLL_INTERVAL: int(user_input[CONF_POLL_INTERVAL]),
                         CONF_ROTATE: int(user_input[CONF_ROTATE]),
                         CONF_USER_NAME: user_input[CONF_USER_NAME],
@@ -494,6 +496,9 @@ class SmartWizArtOptionsFlow(OptionsFlow):
             errors=errors,
             data_schema=vol.Schema(
                 {
+                    vol.Required(
+                        CONF_BATTERY_SAVER, default=d.get(CONF_BATTERY_SAVER, True)
+                    ): bool,
                     vol.Required(
                         CONF_POLL_INTERVAL,
                         default=d.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
