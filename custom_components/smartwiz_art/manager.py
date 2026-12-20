@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
 import random
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
@@ -24,6 +26,7 @@ from .api import (
 )
 from .const import (
     ALBUM_NONE,
+    CONF_NOTIFY_PENDING,
     CONF_ROTATE,
     CONF_USER_NAME,
     DEFAULT_SLIDESHOW_MINUTES,
@@ -53,6 +56,16 @@ STORAGE_VERSION = 1
 
 
 WAKE_PROBE_SECONDS = 30  # the battery wake window is only ~100 s
+
+
+@dataclass
+class PendingAction:
+    """Something to do as soon as a sleeping frame answers again."""
+
+    key: str
+    label: str
+    run: Callable[[], Awaitable[None]]
+    screen: bool = False  # changes the picture: only the latest one matters
 
 
 class FrameAsleep(HomeAssistantError):
@@ -94,7 +107,7 @@ class FrameManager:
         self.auto_reload: bool = True
         self._last_image: dict[str, Any] | None = None  # for re-rendering
         self._saved_asset_id: str | None = None
-        self._wake_action = "next"
+        self._pending: dict[str, PendingAction] = {}
         self.slideshow: bool = False
         self.interval_minutes: int = DEFAULT_SLIDESHOW_MINUTES
         self._queue: list[str] = []
@@ -178,57 +191,108 @@ class FrameManager:
                 self.slideshow = False
         self._reschedule()
 
-    # ---------------------------------------------------------- wake watcher
+    # --------------------------------------------------- pending-action queue
 
     @property
     def waiting_for_wake(self) -> bool:
-        return self._unsub_wake is not None
+        return bool(self._pending)
 
-    def _start_wake_watch(self, action: str = "next") -> None:
-        """Retry (next photo / reload) as soon as a sleeping frame answers again."""
-        if action == "next" and not (self.immich and self.album_id):
-            return
-        if self._unsub_wake:
-            if action == "next":  # a new photo supersedes a pending reload
-                self._wake_action = "next"
-            return
-        self._wake_action = action
-        _LOGGER.info("Frame asleep: will update it as soon as it wakes")
+    @property
+    def pending_labels(self) -> list[str]:
+        return [a.label for a in self._pending.values()]
 
-        async def _probe(_now: datetime) -> None:
-            if self._wake_busy:
-                return
-            self._wake_busy = True
-            try:
-                status = await self.client.get_status(timeout=6)  # asleep = no answer
-            except SmartWizArtError:
-                return
-            finally:
-                self._wake_busy = False
-            self._stop_wake_watch()
-            try:
-                if self._wake_action == "reload":
-                    await self.async_reload_current()
-                else:
-                    await self.async_next_photo()
-            except HomeAssistantError as err:
-                _LOGGER.warning("Update after wake failed: %s", err)
-            if self.coordinator:  # reuse the answer, no extra request
-                self.coordinator.async_set_updated_data(status)
+    async def async_run_or_queue(
+        self,
+        key: str,
+        label: str,
+        run: Callable[[], Awaitable[None]],
+        *,
+        screen: bool = False,
+    ) -> bool:
+        """Run now; if the frame is asleep, keep it and run it on wake.
 
-        self._unsub_wake = async_track_time_interval(
-            self.hass, _probe, timedelta(seconds=WAKE_PROBE_SECONDS)
-        )
-        self._notify()
+        Returns True when it ran, False when it was queued.
+        """
+        try:
+            await run()
+        except FrameAsleep:
+            self._queue_action(PendingAction(key, label, run, screen))
+            return False
+        if screen:  # a newer picture makes older queued picture changes moot
+            for k in [k for k, a in self._pending.items() if a.screen]:
+                del self._pending[k]
+            self._after_pending_change()
+        return True
 
-    def _stop_wake_watch(self) -> None:
-        if self._unsub_wake:
+    def _queue_action(self, action: PendingAction) -> None:
+        if action.screen:
+            others = [k for k, a in self._pending.items() if a.screen and k != action.key]
+            if action.key == "reload" and others:
+                return  # a queued new picture already re-renders everything
+            for k in others:
+                del self._pending[k]
+        self._pending[action.key] = action
+        _LOGGER.info("Frame asleep: '%s' queued until it wakes", action.label)
+        self._after_pending_change()
+
+    async def async_clear_pending(self) -> None:
+        self._pending.clear()
+        self._after_pending_change()
+
+    def _after_pending_change(self) -> None:
+        if self._pending and not self._unsub_wake:
+            self._unsub_wake = async_track_time_interval(
+                self.hass, self._probe, timedelta(seconds=WAKE_PROBE_SECONDS)
+            )
+        elif not self._pending and self._unsub_wake:
             self._unsub_wake()
             self._unsub_wake = None
-            self._notify()
+        self._sync_notification()
+        self._notify()
+
+    def _sync_notification(self) -> None:
+        nid = f"{DOMAIN}_{self.entry.entry_id}_pending"
+        if self._pending and self.entry.options.get(CONF_NOTIFY_PENDING, True):
+            persistent_notification.async_create(
+                self.hass,
+                "The frame is asleep. Short-press the button on the frame to wake it "
+                "(it stays awake for about 100 seconds); these changes then apply "
+                "automatically:\n\n"
+                + "\n".join(f"- {label}" for label in self.pending_labels),
+                title=f"{self.entry.title}: waiting for the frame",
+                notification_id=nid,
+            )
+        else:
+            persistent_notification.async_dismiss(self.hass, nid)
+
+    async def _probe(self, _now: datetime) -> None:
+        if self._wake_busy or not self._pending:
+            return
+        self._wake_busy = True
+        try:
+            status = await self.client.get_status(timeout=6)  # asleep = no answer
+        except SmartWizArtError:
+            return
+        finally:
+            self._wake_busy = False
+        actions = list(self._pending.values())
+        self._pending.clear()
+        self._after_pending_change()
+        if self.coordinator:  # reuse the answer, no extra request
+            self.coordinator.async_set_updated_data(status)
+        for action in actions:
+            if action.key == "status":
+                continue  # just answered
+            try:
+                await self.async_run_or_queue(
+                    action.key, action.label, action.run, screen=action.screen
+                )
+            except HomeAssistantError as err:
+                _LOGGER.warning("'%s' failed after wake: %s", action.label, err)
 
     async def async_stop(self) -> None:
-        self._stop_wake_watch()
+        self._pending.clear()
+        self._after_pending_change()
         self._cancel_timer()
         if self._unsub_refresh:
             self._unsub_refresh()
@@ -436,11 +500,9 @@ class FrameManager:
                 raise HomeAssistantError("The selected Immich album has no photos")
             if not self._queue:
                 self._build_queue()
-        try:
-            await self._async_next_photo_locked()
-        except FrameAsleep:
-            self._start_wake_watch()
-            raise
+        await self.async_run_or_queue(
+            "next", "Show the next photo", self._async_next_photo_locked, screen=True
+        )
 
     async def _async_next_photo_locked(self) -> None:
         async with self._next_lock:  # rapid double-presses must not race to one photo
@@ -493,29 +555,56 @@ class FrameManager:
     async def _reload_quietly(self) -> None:
         try:
             await self.async_reload_current()
-        except FrameAsleep:
-            pass  # wake watcher already queued the reload
         except HomeAssistantError as err:
             _LOGGER.warning("Could not re-render the current image: %s", err)
 
     async def async_reload_current(self) -> None:
         """Re-convert and re-send the image on screen with the current fit/mounting."""
-        try:
-            if self._last_image:
-                li = self._last_image
-                await self.async_display_bytes(
-                    li["data"], source=li["source"], caption=li["caption"],
-                    comment=li["comment"], asset=li["asset"],
-                )
-            elif self.immich and (
-                aid := (self.current_asset or {}).get("id") or self._saved_asset_id
-            ):
-                await self.async_display_asset(aid, source="immich-reload")
-            else:
-                raise HomeAssistantError("Nothing to reload yet - show an image first")
-        except FrameAsleep:
-            self._start_wake_watch("reload")
-            raise
+        await self.async_run_or_queue(
+            "reload", "Re-render the current image", self._reload_now, screen=True
+        )
+
+    async def _reload_now(self) -> None:
+        if self._last_image:
+            li = self._last_image
+            await self.async_display_bytes(
+                li["data"], source=li["source"], caption=li["caption"],
+                comment=li["comment"], asset=li["asset"],
+            )
+        elif self.immich and (
+            aid := (self.current_asset or {}).get("id") or self._saved_asset_id
+        ):
+            await self.async_display_asset(aid, source="immich-reload")
+        else:
+            raise HomeAssistantError("Nothing to reload yet - show an image first")
+
+    async def async_refresh_status(self) -> None:
+        """Ask the frame for its status now (queued if it is asleep)."""
+
+        async def run() -> None:
+            try:
+                status = await self.client.get_status(timeout=12)
+            except SmartWizArtConnectionError as err:
+                raise FrameAsleep(str(err)) from err
+            except SmartWizArtError as err:
+                raise HomeAssistantError(f"Frame error: {err}") from err
+            if self.coordinator:
+                self.coordinator.async_set_updated_data(status)
+
+        await self.async_run_or_queue("status", "Refresh status", run)
+
+    async def async_set_device_config(self, fields: dict[str, Any]) -> None:
+        async def run() -> None:
+            try:
+                await self.client.set_config(**fields)
+            except SmartWizArtConnectionError as err:
+                raise FrameAsleep(str(err)) from err
+            except SmartWizArtError as err:
+                raise HomeAssistantError(f"Frame error: {err}") from err
+
+        await self.async_run_or_queue(
+            "config:" + ",".join(sorted(fields)), "Change frame settings", run
+        )
 
     async def async_set_fit(self, fit: str) -> None:
         self.fit = fit
@@ -526,8 +615,6 @@ class FrameManager:
     # ----------------------------------------------------------- slideshow
 
     async def async_set_slideshow(self, on: bool) -> None:
-        if not on:
-            self._stop_wake_watch()
         if on and not (self.immich and self.album_id):
             raise HomeAssistantError("Select an Immich album before enabling the slideshow")
         self.slideshow = on
@@ -562,8 +649,6 @@ class FrameManager:
         self._notify()
         try:
             await self.async_next_photo()
-        except FrameAsleep:
-            self._start_wake_watch()  # deliver the moment it wakes up
         except HomeAssistantError as err:
             # Immich down etc.: skip this cycle, try again next time.
             _LOGGER.warning("Slideshow update skipped: %s", err)

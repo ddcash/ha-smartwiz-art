@@ -24,6 +24,7 @@ CONF_IMMICH_VERIFY_SSL = "immich_verify_ssl"
 CONF_BLE_ADDRESS = "ble_address"
 CONF_POLL_INTERVAL = "poll_interval"
 CONF_BATTERY_SAVER = "battery_saver"
+CONF_NOTIFY_PENDING = "notify_pending"
 CONF_ROTATE = "rotate"
 CONF_USER_NAME = "user_name"
 

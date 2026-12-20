@@ -106,7 +106,8 @@
           "immich_url": "Immich URL (blank to disable)",
           "immich_api_key": "Immich API key (blank = keep current)",
           "immich_verify_ssl": "Verify SSL certificate",
-          "ble_address": "Bluetooth address (for Bluetooth services, optional)"
+          "ble_address": "Bluetooth address (for Bluetooth services, optional)",
+          "notify_pending": "Notify when changes are waiting for the sleeping frame"
         }
       }
     },
@@ -164,6 +165,9 @@
       },
       "ble_in_range": {
         "name": "Bluetooth in range"
+      },
+      "waiting_for_frame": {
+        "name": "Waiting for frame"
       }
     },
     "button": {
@@ -178,6 +182,9 @@
       },
       "reload_image": {
         "name": "Reload image"
+      },
+      "clear_pending": {
+        "name": "Clear pending actions"
       }
     },
     "switch": {

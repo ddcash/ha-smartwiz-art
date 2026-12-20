@@ -274,24 +274,32 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def display_image(call: ServiceCall) -> None:
         data, label = await _load_source(hass, call.data)
         for m in _managers(hass, call):
-            await m.async_display_bytes(
-                data,
-                source="service",
-                caption=call.data["caption"] or Path(label).stem,
-                comment=label,
-                fit=call.data.get("fit"),
+            await m.async_run_or_queue(
+                "display", "Show an image",
+                lambda m=m: m.async_display_bytes(
+                    data,
+                    source="service",
+                    caption=call.data["caption"] or Path(label).stem,
+                    comment=label,
+                    fit=call.data.get("fit"),
+                ),
+                screen=True,
             )
 
     async def set_matter_image(call: ServiceCall) -> None:
         """Store the picture the frame shows when Matter turns it On / Off."""
         data, label = await _load_source(hass, call.data)
         for m in _managers(hass, call):
-            await m.async_display_bytes(
-                data,
-                source="matter",
-                comment=label,
-                fit=call.data.get("fit"),
-                event_type=MATTER_EVENTS[call.data["event"]],
+            event = call.data["event"]
+            await m.async_run_or_queue(
+                f"matter:{event}", f"Set the Matter '{event}' image",
+                lambda m=m, event=event: m.async_display_bytes(
+                    data,
+                    source="matter",
+                    comment=label,
+                    fit=call.data.get("fit"),
+                    event_type=MATTER_EVENTS[event],
+                ),
             )
 
     async def display_camera(call: ServiceCall) -> None:
@@ -299,12 +307,16 @@ def async_register_services(hass: HomeAssistant) -> None:
             hass, {"camera_entity_id": call.data["camera_entity_id"]}
         )
         for m in _managers(hass, call):
-            await m.async_display_bytes(
-                data,
-                source="camera",
-                caption=call.data["caption"],
-                comment=label,
-                fit=call.data.get("fit"),
+            await m.async_run_or_queue(
+                "display", "Show a camera snapshot",
+                lambda m=m: m.async_display_bytes(
+                    data,
+                    source="camera",
+                    caption=call.data["caption"],
+                    comment=label,
+                    fit=call.data.get("fit"),
+                ),
+                screen=True,
             )
 
     async def display_text(call: ServiceCall) -> None:
@@ -320,16 +332,26 @@ def async_register_services(hass: HomeAssistant) -> None:
                     accent=(255, 255, 0) if dark else (134, 0, 0),
                 )
             )
-            await m.async_display_bytes(
-                png,
-                source="text",
-                caption=call.data.get("title") or "",
-                comment="text card",
+            await m.async_run_or_queue(
+                "display", "Show a text card",
+                lambda m=m, png=png: m.async_display_bytes(
+                    png,
+                    source="text",
+                    caption=call.data.get("title") or "",
+                    comment="text card",
+                ),
+                screen=True,
             )
 
     async def display_immich_asset(call: ServiceCall) -> None:
         for m in _managers(hass, call):
-            await m.async_display_asset(call.data["asset_id"], source="immich-asset")
+            await m.async_run_or_queue(
+                "display", "Show an Immich photo",
+                lambda m=m: m.async_display_asset(
+                    call.data["asset_id"], source="immich-asset"
+                ),
+                screen=True,
+            )
 
     async def next_photo(call: ServiceCall) -> None:
         for m in _managers(hass, call):
@@ -398,6 +420,10 @@ def async_register_services(hass: HomeAssistant) -> None:
             }
         return results
 
+    async def clear_pending(call: ServiceCall) -> None:
+        for m in _managers(hass, call):
+            await m.async_clear_pending()
+
     async def reload_image(call: ServiceCall) -> None:
         for m in _managers(hass, call):
             await m.async_reload_current()
@@ -415,11 +441,8 @@ def async_register_services(hass: HomeAssistant) -> None:
         if not fields:
             raise HomeAssistantError("Nothing to change")
         for m in _managers(hass, call):
-            try:
-                await m.client.set_config(**fields)
-            except SmartWizArtError as err:
-                raise HomeAssistantError(f"Frame error: {err}") from err
-            if m.coordinator:
+            await m.async_set_device_config(fields)
+            if m.coordinator and not m.coordinator.battery_saver and not m.waiting_for_wake:
                 await m.coordinator.async_request_refresh()
 
     async def _ble(call: ServiceCall, fn, *args):
@@ -455,6 +478,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         (SERVICE_DISPLAY_IMAGE, display_image, DISPLAY_IMAGE_SCHEMA),
         ("set_matter_image", set_matter_image, MATTER_IMAGE_SCHEMA),
         ("reload_image", reload_image, TARGET_ONLY_SCHEMA),
+        ("clear_pending", clear_pending, TARGET_ONLY_SCHEMA),
         (SERVICE_DISPLAY_CAMERA, display_camera, DISPLAY_CAMERA_SCHEMA),
         (SERVICE_DISPLAY_TEXT, display_text, DISPLAY_TEXT_SCHEMA),
         (SERVICE_DISPLAY_IMMICH_ASSET, display_immich_asset, IMMICH_ASSET_SCHEMA),

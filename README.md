@@ -86,6 +86,8 @@ requests, and a sleeping frame simply doesn't answer.
 * If a slideshow change or **Next photo** hits a sleeping frame, the integration queues it and probes the frame every
   15 s (short timeout), delivering the photo as soon as the frame answers - e.g. at its hourly check-in or when you press its button.
 * **Battery saver** (Options, on by default): the integration never contacts the frame in the background - no status polling, no post-upload re-poll, no startup request. Sensors show the last known value and refresh only when you press *Refresh status*, or when a pending Next photo / reload finds the frame awake. Turn it off only for a USB-powered frame to get regular status polling.
+
+**Pending actions.** The frame cannot be woken remotely (its Wi-Fi is off in deep sleep; only the physical button or its hourly check-in wakes it). So when the frame does not answer, *Next photo*, *Reload image*, *Refresh status*, the `display_*` services, `set_matter_image` and `set_device_config` are **queued** instead of failing. Queued picture changes collapse into the latest one. They run automatically when the frame answers (a probe every 30 s while something is queued). The *Waiting for frame* binary sensor lists what is queued, and a persistent notification asks you to short-press the frame's button (switch it off with the *Notify...* option). Use the *Clear pending actions* button or the `smartwiz_art.clear_pending` service to drop the queue. The queue is kept in memory, so a Home Assistant restart empties it.
 * The frame can't be woken remotely over Wi-Fi. For reliable use, keep it on USB power.
 
 ## Matter

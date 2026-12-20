@@ -20,6 +20,7 @@ async def async_setup_entry(
     entities: list[ButtonEntity] = [
         RefreshStatusButton(data.coordinator, data.manager),
         ReloadImageButton(data.coordinator, data.manager),
+        ClearPendingButton(data.coordinator, data.manager),
     ]
     if data.manager.immich:
         entities += [
@@ -38,7 +39,7 @@ class RefreshStatusButton(FrameManagerEntity, ButtonEntity):
         self._coordinator = coordinator
 
     async def async_press(self) -> None:
-        await self._coordinator.async_request_refresh()
+        await self.manager.async_refresh_status()
 
 
 class NextPhotoButton(FrameManagerEntity, ButtonEntity):
@@ -74,3 +75,15 @@ class ReloadImageButton(FrameManagerEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.manager.async_reload_current()
+
+
+class ClearPendingButton(FrameManagerEntity, ButtonEntity):
+    """Drop everything queued for the next time the frame wakes."""
+
+    _attr_translation_key = "clear_pending"
+
+    def __init__(self, coordinator, manager) -> None:
+        super().__init__(coordinator, manager, "clear_pending")
+
+    async def async_press(self) -> None:
+        await self.manager.async_clear_pending()

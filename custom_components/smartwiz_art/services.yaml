@@ -302,3 +302,10 @@ reload_image:
   target:
     device:
       integration: smartwiz_art
+
+clear_pending:
+  name: Clear pending actions
+  description: Forget everything that is queued until the sleeping frame wakes up.
+  target:
+    device:
+      integration: smartwiz_art

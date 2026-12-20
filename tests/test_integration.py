@@ -390,11 +390,11 @@ async def test_asleep_frame_gets_photo_when_it_wakes(hass, servers):
         return await real(*args, **kwargs)
 
     manager.client.show_s6 = flaky
-    with pytest.raises(HomeAssistantError, match="asleep"):
-        await hass.services.async_call(
-            "button", "press", {"entity_id": "button.art_frame_next_photo"}, blocking=True
-        )
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.art_frame_next_photo"}, blocking=True
+    )
     assert manager.waiting_for_wake
+    assert hass.states.get("binary_sensor.art_frame_waiting_for_frame").state == "on"
     assert len(frame.displayed) == 0
 
     asleep["v"] = False  # the frame wakes up and answers
@@ -461,3 +461,70 @@ async def test_changing_fit_or_mount_reloads_current_image(hass, servers):
         "button", "press", {"entity_id": "button.art_frame_reload_image"}, blocking=True
     )
     assert len(frame.displayed) == 4 and frame.displayed[-1]["user_comment"] == first
+
+
+async def test_queue_all_actions_and_clear(hass, servers):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from custom_components.smartwiz_art.api import SmartWizArtConnectionError
+
+    frame, immich = servers
+    entry = await _setup(hass, frame, immich)
+    manager = entry.runtime_data.manager
+    real_show, real_status = manager.client.show_s6, manager.client.get_status
+    asleep = {"v": True}
+
+    async def show(*a, **k):
+        if asleep["v"]:
+            raise SmartWizArtConnectionError("timeout")
+        return await real_show(*a, **k)
+
+    async def status(*a, **k):
+        if asleep["v"]:
+            raise SmartWizArtConnectionError("timeout")
+        return await real_status(*a, **k)
+
+    manager.client.show_s6, manager.client.get_status = show, status
+
+    png = tmp = None
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 30), (200, 0, 0)).save(buf, "PNG")
+    path = hass.config.path("q.png")
+    open(path, "wb").write(buf.getvalue())
+    hass.config.allowlist_external_dirs = {hass.config.config_dir}
+
+    await hass.services.async_call(
+        DOMAIN, "set_matter_image", {"event": "on", "path": path}, blocking=True
+    )
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.art_frame_refresh_status"}, blocking=True
+    )
+    await hass.services.async_call(DOMAIN, "display_image", {"path": path}, blocking=True)
+    labels = manager.pending_labels
+    assert len(labels) == 3, labels  # matter, status, picture
+    state = hass.states.get("binary_sensor.art_frame_waiting_for_frame")
+    assert state.state == "on" and len(state.attributes["pending"]) == 3
+
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.art_frame_clear_pending_actions"}, blocking=True
+    )
+    assert not manager.waiting_for_wake
+    assert hass.states.get("binary_sensor.art_frame_waiting_for_frame").state == "off"
+
+    # queue again, then let it wake: everything is delivered once
+    await hass.services.async_call(DOMAIN, "display_image", {"path": path}, blocking=True)
+    assert manager.waiting_for_wake
+    asleep["v"] = False
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+    for _ in range(50):
+        await hass.async_block_till_done()
+        if frame.displayed:
+            break
+        await asyncio.sleep(0.1)
+    assert len(frame.displayed) == 1
+    assert not manager.waiting_for_wake

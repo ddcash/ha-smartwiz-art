@@ -55,6 +55,7 @@ async def async_setup_entry(
     entities: list[BinarySensorEntity] = [
         FrameBinarySensor(data.coordinator, data.manager, d) for d in DESCRIPTIONS
     ]
+    entities.append(WaitingForFrame(data.coordinator, data.manager))
     if address := entry.options.get(CONF_BLE_ADDRESS):
         entities.append(BluetoothInRange(data.coordinator, data.manager, address))
     async_add_entities(entities)
@@ -122,3 +123,20 @@ class BluetoothInRange(FrameManagerEntity, BinarySensorEntity):
         self.async_on_remove(
             bluetooth.async_track_unavailable(self.hass, _gone, self._address, connectable=True)
         )
+
+
+class WaitingForFrame(FrameManagerEntity, BinarySensorEntity):
+    """On while changes are queued for a sleeping frame."""
+
+    _attr_translation_key = "waiting_for_frame"
+
+    def __init__(self, coordinator, manager) -> None:
+        super().__init__(coordinator, manager, "waiting_for_frame")
+
+    @property
+    def is_on(self) -> bool:
+        return self.manager.waiting_for_wake
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"pending": self.manager.pending_labels}
