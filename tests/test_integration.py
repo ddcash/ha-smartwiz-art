@@ -329,10 +329,11 @@ async def test_export_keys_writes_der_files(hass, servers, tmp_path):
 
     frame, immich = servers
     entry = await _setup(hass, frame, immich)
-    hass.config.allowlist_external_dirs.add(str(tmp_path))
+    # like real HA: config dir is NOT in allowlist_external_dirs, but exporting inside it works
+    hass.config.config_dir = str(tmp_path)
+    assert not hass.config.is_allowed_path(str(tmp_path / "smartwiz_art_keys"))
     res = await hass.services.async_call(
-        DOMAIN, "export_keys", {"folder": str(tmp_path / "keys")},
-        blocking=True, return_response=True,
+        DOMAIN, "export_keys", {}, blocking=True, return_response=True
     )
     paths = next(iter(res.values()))
     with open(paths["private_key"], "rb") as fh:

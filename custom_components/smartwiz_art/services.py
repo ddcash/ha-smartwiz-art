@@ -19,6 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from . import ble, converter
+from .paths import key_path_allowed
 from .api import SmartWizArtError
 from .blufi import SECURITY_MODES, BlufiError
 from .const import (
@@ -359,8 +360,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         results = {}
         for m in _managers(hass, call):
             folder = hass.config.path(call.data["folder"], m.client.device_id or m.entry.entry_id)
-            if not hass.config.is_allowed_path(folder):
-                raise HomeAssistantError(f"{folder} is not an allowed directory (see allowlist_external_dirs)")
+            if not key_path_allowed(hass, folder):
+                raise HomeAssistantError(
+                    f"{folder} is outside the config folder and not in allowlist_external_dirs"
+                )
 
             def _write() -> None:
                 os.makedirs(folder, exist_ok=True)

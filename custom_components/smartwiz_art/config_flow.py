@@ -38,6 +38,7 @@ except ImportError:  # older cores
     from homeassistant.components.zeroconf import ZeroconfServiceInfo
 
 from . import ble
+from .paths import key_path_allowed
 from .blufi import BlufiConnectionError, BlufiError
 from .api import (
     SmartWizArtClient,
@@ -339,7 +340,7 @@ class SmartWizArtConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             private_path = user_input["private_key_path"]
             epd_path = user_input["epd_public_key_path"]
-            if not all(self.hass.config.is_allowed_path(p) for p in (private_path, epd_path)):
+            if not all(key_path_allowed(self.hass, p) for p in (private_path, epd_path)):
                 errors["base"] = "path_not_allowed"
             else:
                 try:
