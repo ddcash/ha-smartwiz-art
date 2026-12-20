@@ -157,3 +157,7 @@ python -m pytest tests/test_integration.py
 ```
 
 `stucki_dither.py` and the palette/dither parameters are taken from the vendor repo (Apache-2.0, see `LICENSE`).
+
+## Icon
+
+The integration icon lives in `custom_components/smartwiz_art/brand/` (shown by Home Assistant 2026.3 or newer; older versions only show icons from the central brands repository). Regenerate it with `python tools/make_icon.py` (needs Pillow).
